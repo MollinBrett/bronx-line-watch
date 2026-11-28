@@ -61,10 +61,24 @@ describe("an alert whose rewrite comes back unusable", () => {
     expect(state.failures?.a?.retryAt).toBeUndefined();
   });
 
-  it("is tried again when its header changes", () => {
+  it("gets three more tries when its header changes, further apart than the first three", () => {
     const changed = { ...a, header: "[4] trains are suspended." };
-    const { tries } = watch((m) => [m < 30 ? a : changed], 60, () => "output");
-    expect(minutesOf(tries)).toEqual([0, 1, 3, 30, 31, 33]);
+    const { tries, state } = watch((m) => [m < 30 ? a : changed], 3 * 60, () => "output");
+    expect(minutesOf(tries)).toEqual([0, 1, 3, 30, 38, 53]);
+    expect(state.failures?.a?.retryAt).toBeUndefined();
+  });
+
+  it("is not a call every poll when it changes every poll and fails every time", () => {
+    const flapping = (m: number) => [{ ...a, description: `Updated ${m} minutes ago.` }];
+    const { tries } = watch(flapping, 4 * 60, () => "output");
+    expect(minutesOf(tries).slice(0, 6)).toEqual([0, 1, 3, 7, 15, 30]);
+    expect(tries.length).toBeLessThan(4 * 4 + 6); // at most every 15 minutes
+  });
+
+  it("is not tried again because the feed lists its lines in another order", () => {
+    const two = makeAlert({ id: "a", routes: ["4", "5"] });
+    const { tries } = watch((m) => [m % 2 ? two : { ...two, routes: ["5", "4"] }], 60, () => "output");
+    expect(minutesOf(tries)).toEqual([0, 1, 3]);
   });
 
   it.each([
@@ -131,6 +145,17 @@ describe("an alert whose rewrite fails at the API", () => {
     expect(planAnnouncements(many, { announced: {} }, T0 + HOUR).flood).toBe(true);
   });
 
+  it("is not written off when a flood of other alerts arrives while it is due", () => {
+    const waiting: State = { announced: {} };
+    afterRewriteFailure(waiting, a, "api", T0);
+    const flood = Array.from({ length: 12 }, (_, i) => makeAlert({ id: `x:${i}` }));
+    const during = planAnnouncements([a, ...flood], waiting, T0 + HOUR);
+    expect(during.flood).toBe(true);
+    expect(during.toAnnounce).toEqual([]);
+    const after = planAnnouncements([a, ...flood], during.next, T0 + HOUR + MIN);
+    expect(after.toAnnounce).toEqual([a]);
+  });
+
   it("keeps its count when the alert drops out of the feed for a poll while it waits", () => {
     const { tries } = watch((m) => (m === 2 ? [] : [a]), 20, () => "api");
     expect(minutesOf(tries)).toEqual([0, 1, 3, 7, 15]);
@@ -190,9 +215,26 @@ describe("failures and the rest of the state", () => {
     expect(planAnnouncements([a], paused, T0 + HOUR).toAnnounce).toEqual([]);
   });
 
-  it("an alert id that is an object-property name keeps its own count", () => {
-    const odd = makeAlert({ id: "__proto__" });
-    const { tries } = watch(() => [odd], 60, () => "output");
+  it.each(["constructor", "toString", "__proto__"])("an alert whose id is %s keeps its own count", (id) => {
+    const { tries } = watch(() => [makeAlert({ id })], 60, () => "output");
     expect(minutesOf(tries)).toEqual([0, 1, 3]);
+  });
+
+  it("an alert id that is in the feed twice is tried once, and sent once", () => {
+    const results: (RewriteFailure | "sent")[] = ["api", "sent"];
+    const { tries, state } = watch(() => [a, { ...a }], 60, () => results.shift() ?? "sent");
+    expect(tries.map((t) => [t.minute, t.result])).toEqual([[0, "api"], [1, "sent"]]);
+    expect(state.announced.a).toBeDefined();
+  });
+
+  it.each([
+    ["null", null],
+    ["a string", "oops"],
+    ["missing its counts", { input: "x" }],
+  ])("a damaged failure record in the state file (%s) is ignored, not fatal", (_what, record) => {
+    const damaged = { announced: {}, failures: { a: record } } as unknown as State;
+    const plan = planAnnouncements([a], damaged, T0);
+    expect(plan.toAnnounce).toEqual([a]);
+    expect(afterRewriteFailure(plan.next, a, "output", T0)).toMatchObject({ retry: true, attempts: 1 });
   });
 });

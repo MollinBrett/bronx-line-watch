@@ -19,10 +19,12 @@ export interface State {
 }
 
 /**
- * Failed rewrites in a row for one alert, for one version of what Claude is sent.
- * `input`: fingerprint of everything Claude is sent. A change to any of it starts over.
- * `n`: all failures (sets the wait). `bad`: the ones where Claude answered but the answer was
- * unusable. `retryAt`: not tried again before this time; absent once the alert is given up.
+ * The rewrites that failed for one alert since it last worked.
+ * `input`: fingerprint of everything Claude was sent on the last try.
+ * `n`: all failures (sets the wait). It is kept when the alert changes, so an alert that keeps
+ *   changing and keeps failing is still tried further and further apart.
+ * `bad`: the failures where Claude answered but the answer was unusable, for this `input`.
+ * `retryAt`: not tried again before this time; absent once the alert is given up.
  */
 export interface FailureRecord {
   input: string;
@@ -81,7 +83,8 @@ export function fingerprint(alert: Alert): string {
 
 /** Everything Claude is sent about an alert (see alertPrompt in src/rewrite.ts). */
 export function inputFingerprint(alert: Alert): string {
-  const input = JSON.stringify([alert.type, alert.header, alert.description, alert.routes]);
+  // Lines are sorted: the feed listing them in another order is not a change.
+  const input = JSON.stringify([alert.type, alert.header, alert.description, [...alert.routes].sort()]);
   return createHash("sha256").update(input).digest("hex").slice(0, 16);
 }
 
@@ -107,8 +110,17 @@ function carry(to: Required<State>, from: State, id: string, seen: number): void
   to.lastSeen[id] = seen;
   const sent = own(from.lastSent, id);
   if (sent !== undefined) to.lastSent[id] = sent;
-  const failed = own(from.failures, id);
+  const failed = failureOf(from, id);
   if (failed !== undefined) to.failures[id] = failed;
+}
+
+/** An alert's failure record, or undefined if there is none or the state file's copy is damaged. */
+function failureOf(state: State, id: string): FailureRecord | undefined {
+  const f: unknown = own(state.failures, id);
+  if (typeof f !== "object" || f === null) return undefined;
+  const { input, n, bad, retryAt } = f as Record<string, unknown>;
+  if (typeof input !== "string" || typeof n !== "number" || typeof bad !== "number") return undefined;
+  return { input, n, bad, ...(typeof retryAt === "number" && { retryAt }) };
 }
 
 /**
@@ -149,8 +161,9 @@ function carryVanished(next: Required<State>, state: State, nowSeconds: number, 
  * - More than `floodAbove` new alerts at once is a `flood`: nothing is sent and they are all
  *   marked as announced, the same way the first run is handled.
  * - An alert whose rewrite failed waits for its retry time (#65). While it waits it is neither
- *   announced nor marked as announced. If anything Claude is sent about it changes, its
- *   failures are forgotten and it is new again, even after it was given up.
+ *   announced nor marked as announced. If anything Claude is sent about it changes, it gets a
+ *   new set of tries, even after it was given up, once any wait it was in is over.
+ * - An alert id that is in the feed twice is handled once.
  */
 export function planAnnouncements(
   candidates: Alert[],
@@ -161,15 +174,20 @@ export function planAnnouncements(
   const next = emptyState();
   const fresh: Alert[] = [];
   for (const alert of candidates) {
+    if (Object.hasOwn(next.lastSeen, alert.id)) continue; // the same id twice in one feed
     carry(next, state, alert.id, nowSeconds);
-    const failed = own(state.failures, alert.id);
-    const changedSinceFailure = failed !== undefined && failed.input !== inputFingerprint(alert);
-    if (changedSinceFailure) {
-      delete next.failures[alert.id]; // a new version starts over, even after it was given up
-    } else {
-      if (own(state.announced, alert.id) === fingerprint(alert)) continue; // already announced, or given up
-      if (failed !== undefined && !retryDue(failed, nowSeconds)) continue; // waiting for its retry
+    let failed = failureOf(state, alert.id);
+    const input = inputFingerprint(alert);
+    if (failed !== undefined && failed.input !== input) {
+      // A new version: a new set of tries, even after it was given up. The wait is kept, so an
+      // alert that changes every poll and fails every time is not a call every poll.
+      failed = { input, n: failed.n, bad: 0, retryAt: failed.retryAt ?? nowSeconds };
+      next.failures[alert.id] = failed;
+      delete next.announced[alert.id];
+    } else if (own(state.announced, alert.id) === fingerprint(alert)) {
+      continue; // already announced, or given up
     }
+    if (failed !== undefined && !retryDue(failed, nowSeconds)) continue; // waiting for its retry
     const sent = own(state.lastSent, alert.id);
     if (sent !== undefined && nowSeconds - sent < limits.minReannounceSeconds) continue; // too soon
     fresh.push(alert);
@@ -180,10 +198,9 @@ export function planAnnouncements(
   // broken feed.
   const neverTried = fresh.filter((alert) => !Object.hasOwn(next.failures, alert.id));
   if (neverTried.length > limits.floodAbove) {
-    for (const alert of fresh) {
-      next.announced[alert.id] = fingerprint(alert);
-      delete next.failures[alert.id];
-    }
+    // Only the never-tried ones are written off. An alert waiting for a retry is known to be
+    // real, so it stays due.
+    for (const alert of neverTried) next.announced[alert.id] = fingerprint(alert);
     return { toAnnounce: [], next, deferred: 0, flood: true };
   }
 
@@ -219,10 +236,9 @@ export function afterRewriteFailure(
 ): { retry: boolean; attempts: number; retryInSeconds: number } {
   const input = inputFingerprint(alert);
   const failures = (next.failures ??= emptyMap<FailureRecord>());
-  const before = own(failures, alert.id);
-  const prev = before?.input === input ? before : undefined;
-  const attempts = (prev?.n ?? 0) + 1;
-  const bad = (prev?.bad ?? 0) + (kind === "output" ? 1 : 0);
+  const before = failureOf(next, alert.id);
+  const attempts = (before?.n ?? 0) + 1;
+  const bad = (before?.input === input ? before.bad : 0) + (kind === "output" ? 1 : 0);
   const retry = bad < MAX_OUTPUT_ATTEMPTS;
   const retryInSeconds = retry ? retryDelaySeconds(attempts) : 0;
   failures[alert.id] = { input, n: attempts, bad, ...(retry && { retryAt: nowSeconds + retryInSeconds }) };

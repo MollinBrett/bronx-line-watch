@@ -93,11 +93,14 @@ export async function rewriteAlert(
 }
 
 /**
- * Why a rewriteAlert() call threw. An APIError means the request itself failed (network,
- * overload, 5xx, rate or spend limit): nothing was generated. Anything else came from reading
- * Claude's answer - the SDK's parse() throws on JSON cut off by max_tokens - so it counts as
- * unusable output, the same as rewriteAlert() returning null.
+ * Why a rewriteAlert() call threw. It is unusable output, the same as rewriteAlert() returning
+ * null, only when that is known: the SDK's own error for an answer it could not read (its
+ * parse() throws one on JSON cut off by max_tokens). Everything else is a failed call: an
+ * APIError (network, overload, an error status, rate or spend limit), or a connection that
+ * dropped while the answer was being read, which arrives as a plain TypeError or SyntaxError.
+ * A failed call is retried for as long as the alert is active, so a guess must lean this way:
+ * calling a network blip "output" three times would drop a real alert for good.
  */
 export function rewriteFailureKind(err: unknown): RewriteFailure {
-  return err instanceof Anthropic.APIError ? "api" : "output";
+  return err instanceof Anthropic.AnthropicError && !(err instanceof Anthropic.APIError) ? "output" : "api";
 }

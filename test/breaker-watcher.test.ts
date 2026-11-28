@@ -11,18 +11,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sdk = vi.hoisted(() => {
   /** Like the SDK's: `status` is set when the API answered with an error, undefined when the connection failed. */
-  class APIError extends Error {
+  class AnthropicError extends Error {}
+  class APIError extends AnthropicError {
     status: number | undefined;
     constructor(status: number | undefined, message: string) {
       super(message);
       this.status = status;
     }
   }
-  return { parse: vi.fn(), retrieve: vi.fn(), APIError };
+  return { parse: vi.fn(), retrieve: vi.fn(), APIError, AnthropicError };
 });
 vi.mock("@anthropic-ai/sdk", () => {
   class Anthropic {
     static APIError = sdk.APIError;
+    static AnthropicError = sdk.AnthropicError;
     beta = { messages: { parse: sdk.parse } };
     models = { retrieve: sdk.retrieve };
   }
@@ -414,7 +416,7 @@ describe("Claude calls per hour", () => {
 
   it.each([
     ["a dropped connection", () => new sdk.APIError(undefined, "Connection error.")],
-    ["an answer that didn't parse", () => new Error("Failed to parse structured output")],
+    ["an answer that didn't parse", () => new sdk.AnthropicError("Failed to parse structured output")],
   ])("counts a call that ended in %s, since it may have been billed", async (_what, error) => {
     sdk.parse.mockRejectedValue(error());
     await pollWith("a");
@@ -746,7 +748,7 @@ describe("an alert Claude can't rewrite", () => {
     ["Claude refuses", () => sdk.parse.mockResolvedValue({ stop_reason: "refusal", parsed_output: null })],
     ["the answer is cut off by max_tokens", () => sdk.parse.mockResolvedValue({ stop_reason: "max_tokens", parsed_output: null })],
     ["the answer has no message in it", () => sdk.parse.mockResolvedValue({ stop_reason: "end_turn", parsed_output: null })],
-    ["the SDK can't parse the answer", () => sdk.parse.mockRejectedValue(new Error("Failed to parse structured output"))],
+    ["the SDK can't parse the answer", () => sdk.parse.mockRejectedValue(new sdk.AnthropicError("Failed to parse structured output"))],
   ])("costs 3 calls, not one a minute, when %s", async (_what, fail) => {
     await pollWith("a");
     fail();
@@ -768,6 +770,21 @@ describe("an alert Claude can't rewrite", () => {
     expect(sdk.parse).toHaveBeenCalledTimes(8);
     expect(texts()).toHaveLength(2);
     expect(state().failures.b).toBeUndefined();
+  });
+
+  it.each([
+    ["the connection fails", () => new sdk.APIError(undefined, "Connection error.")],
+    ["the connection drops while the answer is read", () => new TypeError("terminated")],
+  ])("does not give the alert up when %s, however often", async (_what, error) => {
+    setEnv({ MAX_CLAUDE_CALLS_PER_HOUR: "100" }); // these calls may have been billed, so the breaker counts them
+    await pollWith("a");
+    sdk.parse.mockRejectedValue(error());
+    await anHourOfPolls("a", "b");
+    expect(sdk.parse).toHaveBeenCalledTimes(7);
+    expect(state().failures.b).toMatchObject({ n: 7, bad: 0 });
+    sdk.parse.mockResolvedValue(good);
+    await anHourOfPolls("a", "b");
+    expect(texts()).toHaveLength(2);
   });
 
   it("does not hold back another alert while one is failing", async () => {

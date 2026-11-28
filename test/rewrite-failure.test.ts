@@ -24,7 +24,15 @@ describe("rewriteFailureKind (#65)", () => {
     expect(rewriteFailureKind(thrown)).toBe("output");
   });
 
-  it("treats anything unexpected as unusable output, so it cannot be retried forever", () => {
-    expect(rewriteFailureKind(new TypeError("boom"))).toBe("output");
+  // The SDK wraps only failures before the response headers in APIConnectionError. A connection
+  // that drops while the answer is read arrives as a plain error. Calling that "output" would
+  // give a real alert up after three network blips.
+  it.each([
+    ["a connection dropped while the answer was read", new TypeError("terminated")],
+    ["an answer cut short on the wire", new SyntaxError("Unexpected end of JSON input")],
+    ["a request that timed out", Object.assign(new Error("This operation was aborted"), { name: "AbortError" })],
+    ["something thrown that is not an error", "boom"],
+  ])("treats %s as a failed call, so the alert is not given up", (_what, err) => {
+    expect(rewriteFailureKind(err)).toBe("api");
   });
 });
