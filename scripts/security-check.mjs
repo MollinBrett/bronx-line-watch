@@ -369,12 +369,15 @@ for (const f of tracked.filter((f) => /^agents\/[^/]+\/agent\.md$/.test(f))) {
     if (lines.length < shape.length) fail("agents", `${f}: frontmatter is missing part of the tool configuration, which would leave GitHub tools on by default`);
   }
 }
+// Every host the agents' sandbox may reach. The last two are public, read-only MTA data: the
+// MTA's static schedule files (that one S3 bucket, not all of S3) and New York State open data.
+const SANDBOX_HOSTS = ["github.com", "api.github.com", "api-endpoint.mta.info", "rrgtfsfeeds.s3.amazonaws.com", "data.ny.gov"];
 for (const f of tracked.filter((f) => /^environments\/.+\.ya?ml$/.test(f))) {
   const s = read(f);
   if (!/type:\s*limited/.test(s) || /unrestricted/.test(s)) fail("agents", `${f}: agent networking must stay "limited"`);
   const hosts = [...s.matchAll(/^\s*-\s*([a-z0-9.-]+)\s*$/gm)].map((m) => m[1]);
   for (const h of hosts) {
-    if (!["github.com", "api.github.com", "api-endpoint.mta.info"].includes(h)) fail("agents", `${f}: allowed host ${h} is not approved`);
+    if (!SANDBOX_HOSTS.includes(h)) fail("agents", `${f}: allowed host ${h} is not approved`);
   }
 }
 

@@ -112,7 +112,8 @@ widens an agent's GitHub tools, and lower it again only after re-applying and re
 ## Permissions
 - **Shell commands (`bash`) are always allowed.** The sandbox holds no secrets (the GitHub token
   lives in the vault and is added outside the sandbox) and its network only reaches npm, GitHub,
-  and the MTA feed. Under `auto`, the server refused `npm ci`, so the maintainer couldn't run tests.
+  the MTA feed, and two public read-only MTA data sources (the MTA's static schedule files at
+  `rrgtfsfeeds.s3.amazonaws.com` and `data.ny.gov`). Under `auto`, the server refused `npm ci`, so the maintainer couldn't run tests.
 - **GitHub tools are off unless named.** Each agent file switches GitHub's toolset off
   (`default_config: {enabled: false}`) and then switches on 17 tools by name: reading files, commits,
   branches, issues and pull requests; creating a branch; pushing files to it; opening and editing a
