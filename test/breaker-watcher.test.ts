@@ -392,7 +392,7 @@ describe("Claude calls per hour", () => {
     expect(state().breaker.tripped).toMatchObject({ reason: "claude-calls-per-hour", count: 2 });
   });
 
-  it("counts a call Claude answered with a refusal, which is billed and retried every poll", async () => {
+  it("counts a call Claude answered with a refusal, which is billed and tried again", async () => {
     sdk.parse.mockResolvedValue({ stop_reason: "refusal", parsed_output: null });
     await pollWith("a");
     for (let i = 0; i < 4; i++) await pollWith("a", "b");
@@ -405,10 +405,10 @@ describe("Claude calls per hour", () => {
     sdk.parse.mockRejectedValue(new sdk.APIError(529, "Overloaded"));
     await pollWith("a");
     for (let i = 0; i < 10; i++) await pollWith("a", "b");
-    expect(sdk.parse).toHaveBeenCalledTimes(10);
+    expect(sdk.parse).toHaveBeenCalledTimes(4); // tried further apart each time (#65)
     expect(state().breaker.tripped).toBeUndefined();
     sdk.parse.mockResolvedValue(good);
-    await pollWith("a", "b");
+    for (let i = 0; i < 6; i++) await pollWith("a", "b");
     expect(texts()).toHaveLength(2);
   });
 
@@ -732,5 +732,51 @@ describe("a dry run", () => {
     expect(sdk.parse).toHaveBeenCalledTimes(1);
     expect(sent).toEqual([]);
     expect(state().breaker.tripped.reason).toBe("claude-calls-per-hour");
+  });
+});
+
+// Failed rewrites (#65), through the real main.ts: how each kind of failure reaches the retry
+// rules in src/state.ts. The rules themselves are tested in test/rewrite-retries.test.ts.
+describe("an alert Claude can't rewrite", () => {
+  const anHourOfPolls = async (...ids: string[]) => {
+    for (let i = 0; i < 60; i++) await pollWith(...ids);
+  };
+
+  it.each([
+    ["Claude refuses", () => sdk.parse.mockResolvedValue({ stop_reason: "refusal", parsed_output: null })],
+    ["the answer is cut off by max_tokens", () => sdk.parse.mockResolvedValue({ stop_reason: "max_tokens", parsed_output: null })],
+    ["the answer has no message in it", () => sdk.parse.mockResolvedValue({ stop_reason: "end_turn", parsed_output: null })],
+    ["the SDK can't parse the answer", () => sdk.parse.mockRejectedValue(new Error("Failed to parse structured output"))],
+  ])("costs 3 calls, not one a minute, when %s", async (_what, fail) => {
+    await pollWith("a");
+    fail();
+    await anHourOfPolls("a", "b");
+    expect(sdk.parse).toHaveBeenCalledTimes(3);
+    expect(toRiders()).toEqual([]);
+    expect(state().breaker.tripped).toBeUndefined();
+    expect(state().announced.b).toBeDefined();
+  });
+
+  it("keeps trying through an API outage, further apart each time, and sends it when the API is back", async () => {
+    await pollWith("a");
+    sdk.parse.mockRejectedValue(new sdk.APIError(529, "Overloaded"));
+    await anHourOfPolls("a", "b");
+    expect(sdk.parse).toHaveBeenCalledTimes(7); // minutes 1, 2, 4, 8, 16, 31, 46
+    expect(toRiders()).toEqual([]);
+    sdk.parse.mockResolvedValue(good);
+    await anHourOfPolls("a", "b");
+    expect(sdk.parse).toHaveBeenCalledTimes(8);
+    expect(texts()).toHaveLength(2);
+    expect(state().failures.b).toBeUndefined();
+  });
+
+  it("does not hold back another alert while one is failing", async () => {
+    await pollWith("a");
+    sdk.parse.mockImplementation(async (body: { messages: { content: string }[] }) =>
+      body.messages[0]!.content.includes("(b)") ? { stop_reason: "refusal", parsed_output: null } : good,
+    );
+    await anHourOfPolls("a", "b", "c");
+    expect(sdk.parse).toHaveBeenCalledTimes(4); // b three times, c once
+    expect(texts()).toHaveLength(2);
   });
 });
