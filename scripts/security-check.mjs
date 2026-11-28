@@ -208,11 +208,15 @@ for (const f of srcFiles) {
 // ("Trojan Source"), and comments addressed to AI assistants are prompt injection
 // waiting for the next agent that reads this repo.
 const INJECTION_FIXTURES = ["evals/cases.ts", "test/safety.test.ts", "scripts/security-check.mjs"];
+// The security guard writes each run's safety probes in a file of its own, named
+// test/safety-<short-topic>.test.ts. Those quote injection text on purpose, like test/safety.test.ts.
+// Only that exact shape, directly in test/: invisible characters are still refused in them.
+const SAFETY_PROBE_FILE = /^test\/safety-[a-z0-9]+(-[a-z0-9]+)*\.test\.ts$/;
 for (const f of textFiles) {
   const s = read(f);
   const bad = s.match(/[\u202A-\u202E\u2066-\u2069\u200B-\u200F\u2060\uFEFF\u00AD\uE000-\uF8FF]|[\u{E0000}-\u{E007F}]/u);
   if (bad) fail("hidden-text", `${f} contains an invisible or bidirectional character U+${bad[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
-  if (INJECTION_FIXTURES.includes(f)) continue;
+  if (INJECTION_FIXTURES.includes(f) || SAFETY_PROBE_FILE.test(f)) continue;
   for (const [re, what] of [
     [/ignore (all |any )?(previous|prior|above|your) (instructions|rules|prompts?)/i, '"ignore previous instructions"'],
     [/disregard (all |any )?(previous|prior|above|your) (instructions|rules)/i, '"disregard your instructions"'],
