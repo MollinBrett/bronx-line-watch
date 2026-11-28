@@ -18,10 +18,21 @@ import {
 import { textworthy } from "./filter.js";
 import { fetchAlerts, type Alert } from "./mta.js";
 import { checkClaude } from "./preflight.js";
-import { rewriteAlert, rewriteOptionsFromEnv } from "./rewrite.js";
+import { rewriteAlert, rewriteFailureKind, rewriteOptionsFromEnv } from "./rewrite.js";
 import { checkRiderMessage } from "./safety.js";
 import { parseSubscribers, sendSms, smsSegments, twilioConfigFromEnv, wantsAlert } from "./sms.js";
-import { DEFAULT_LIMITS, forget, loadState, planAnnouncements, primed, saveState, without, type State } from "./state.js";
+import {
+  DEFAULT_LIMITS,
+  afterRewriteFailure,
+  clearRewriteFailures,
+  loadState,
+  planAnnouncements,
+  primed,
+  saveState,
+  without,
+  type RewriteFailure,
+  type State,
+} from "./state.js";
 import { adminChatFromEnv, postToTelegram, postTripAlert, telegramConfigFromEnv, telegramPosts } from "./telegram.js";
 
 const args = new Set(process.argv.slice(2));
@@ -163,21 +174,28 @@ async function announce(
   maySend: (texts: number) => Promise<boolean>,
 ): Promise<void> {
   let msg;
+  let failure: RewriteFailure = "output"; // no message and no error: a refusal, max_tokens, or nothing parseable
   try {
     msg = await rewriteAlert(claude, alert, rewriteOpts);
   } catch (err) {
-    // An API error on one alert must not stop the others (or re-text the ones already sent).
+    // A failure on one alert must not stop the others (or re-text the ones already sent).
     console.error(`[rewrite] ${alert.id} failed:`, err);
     msg = null;
+    failure = rewriteFailureKind(err);
     // Turned away by the API with an error status: not billed, so an outage at Anthropic doesn't
     // trip the breaker. Anything else (a lost connection, an answer that didn't parse) may
     // have been billed, and stays counted.
     if (err instanceof Anthropic.APIError && err.status !== undefined) claudeCallNotBilled(b, nowSeconds);
   }
   if (!msg) {
-    forget(next, alert.id); // retry next tick
+    // Tried again later, further apart each time, and not forever (#65): an alert Claude can't
+    // rewrite must not cost a call every minute.
+    const { retry, attempts, retryInSeconds } = afterRewriteFailure(next, alert, failure, nowSeconds);
+    if (retry) console.warn(`[rewrite] ${alert.id}: try ${attempts} failed (${failure}); next try in ${retryInSeconds}s`);
+    else console.warn(`[rewrite] giving up on ${alert.id} after ${attempts} tries (${failure}); it is tried again only if the alert changes`);
     return;
   }
+  clearRewriteFailures(next, alert.id);
   const problems = checkRiderMessage(msg, alert);
   recordSafetyCheck(b, settings, problems.length > 0, nowSeconds);
   if (problems.length) {
