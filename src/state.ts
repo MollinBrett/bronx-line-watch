@@ -3,115 +3,165 @@ import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Alert } from "./mta.js";
 
-/** What we've already announced: alert id -> fingerprint of the text we announced. */
-export interface State {
-  announced: Record<string, string>;
-  /**
-   * Failed rewrites in a row, per alert, for the fingerprint they happened on (#65).
-   * n: all failures (sets the backoff). bad: the ones where Claude answered but the answer
-   * was unusable. retryAt: unix seconds before which the alert is not tried again.
-   */
-  failures?: Record<string, { fp: string; n: number; bad?: number; retryAt?: number }>;
-}
-
 /**
- * How a rewrite failed.
- * "output": Claude answered, but refused, hit max_tokens, or returned nothing parseable. Each
- *   try costs a full call and the same alert tends to fail the same way, so it gets a few
- *   tries (a refusal or a bad sample can be a one-off) and is then given up.
- * "api": the call itself failed (network, overload, 5xx, rate or spend limit). Nothing was
- *   generated, and the alert is still news when the API comes back, so it is retried for as
- *   long as the alert is active - but with a growing wait, not every poll.
+ * What we've already announced, keyed by alert id. Times are Unix seconds.
+ * `lastSeen` and `lastSent` are optional so a state file written before they existed still loads.
  */
-export type RewriteFailure = "output" | "api";
-
-/** An alert whose rewrite keeps coming back unusable is given up after this many tries. */
-export const MAX_OUTPUT_ATTEMPTS = 3;
-
-/** Wait before retry number n+1: 1, 2, 4, 8 minutes, then every 15. */
-export const RETRY_BASE_SECONDS = 60;
-export const RETRY_MAX_SECONDS = 15 * 60;
-
-export function retryDelaySeconds(failures: number): number {
-  return Math.min(RETRY_BASE_SECONDS * 2 ** (failures - 1), RETRY_MAX_SECONDS);
+export interface State {
+  /** alert id -> fingerprint of the text we announced. */
+  announced: Record<string, string>;
+  /** alert id -> when the alert was last in the feed. */
+  lastSeen?: Record<string, number>;
+  /** alert id -> when we last announced it. */
+  lastSent?: Record<string, number>;
 }
+
+/** What is in the state file: the state, plus the circuit breaker's memory (src/breaker.ts, #56). */
+export type SavedState = State & { breaker?: unknown };
+
+/** Limits on how much one poll may send (#40). */
+export interface Limits {
+  /** At most this many alerts are announced per poll; the rest wait for the next one. */
+  maxPerTick: number;
+  /** More new alerts than this in one poll is treated as a broken feed: nothing is sent. */
+  floodAbove: number;
+  /** The same alert id is not announced again sooner than this, even if its text changes. */
+  minReannounceSeconds: number;
+  /** An alert that left the feed is remembered this long, so a feed blip doesn't re-send it. */
+  rememberSeconds: number;
+}
+
+export const DEFAULT_LIMITS: Limits = {
+  maxPerTick: 5,
+  floodAbove: 10,
+  minReannounceSeconds: 15 * 60,
+  rememberSeconds: 6 * 60 * 60,
+};
 
 export function fingerprint(alert: Alert): string {
   return createHash("sha256").update(`${alert.type}\n${alert.header}`).digest("hex").slice(0, 16);
 }
 
+// Alert ids come from the feed. On an ordinary object, the id "__proto__" is never stored and
+// reads back as Object.prototype, so that alert would look new on every poll (#96). These maps
+// have no prototype, and reads go through own().
+function emptyMap<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>;
+}
+
+function own<T>(map: Record<string, T> | undefined, id: string): T | undefined {
+  return map && Object.hasOwn(map, id) ? map[id] : undefined;
+}
+
+function emptyState(): Required<State> {
+  return { announced: emptyMap(), lastSeen: emptyMap(), lastSent: emptyMap() };
+}
+
+/** Copy one alert's entries from `from` into `to`, with `lastSeen` set to `seen`. */
+function carry(to: Required<State>, from: State, id: string, seen: number): void {
+  const fp = own(from.announced, id);
+  if (fp !== undefined) to.announced[id] = fp;
+  to.lastSeen[id] = seen;
+  const sent = own(from.lastSent, id);
+  if (sent !== undefined) to.lastSent[id] = sent;
+}
+
 /**
- * Decide which alerts are new (or changed) since last tick, and build the next state.
- * Alerts that ended drop out of state automatically, so a recurrence is announced again.
- * An alert waiting out a retry delay is neither announced nor marked as announced.
+ * Everything in the feed marked as already announced, and nothing to send: for the first run,
+ * and for every poll while the watcher is paused (#56). Given the `previous` state, what it
+ * remembers is kept, so an alert announced before a pause is not announced again after it.
+ */
+export function primed(candidates: Alert[], nowSeconds: number, previous?: State, limits: Limits = DEFAULT_LIMITS): State {
+  const next = emptyState();
+  for (const alert of candidates) {
+    if (previous) carry(next, previous, alert.id, nowSeconds);
+    next.announced[alert.id] = fingerprint(alert);
+    next.lastSeen[alert.id] = nowSeconds;
+  }
+  if (previous) carryVanished(next, previous, nowSeconds, limits.rememberSeconds);
+  return next;
+}
+
+/** Keep alerts that left the feed recently; forget the ones gone longer than `rememberSeconds`. */
+function carryVanished(next: Required<State>, state: State, nowSeconds: number, rememberSeconds: number): void {
+  for (const id of Object.keys(state.announced)) {
+    if (Object.hasOwn(next.lastSeen, id)) continue; // still in the feed
+    // A state file from before lastSeen existed: start the clock now.
+    const seen = own(state.lastSeen, id) ?? nowSeconds;
+    if (nowSeconds - seen < rememberSeconds) carry(next, state, id, seen);
+  }
+}
+
+/**
+ * Decide which alerts are new or materially changed, and the state to save afterwards.
+ *
+ * - An alert that left the feed is remembered for a while, so one bad poll doesn't re-send it.
+ * - The same alert id is not announced twice within `minReannounceSeconds`; a change in that
+ *   window is announced once the window is over.
+ * - At most `maxPerTick` alerts are announced per poll. `deferred` counts the ones left for later.
+ * - More than `floodAbove` new alerts at once is a `flood`: nothing is sent and they are all
+ *   marked as announced, the same way the first run is handled.
  */
 export function planAnnouncements(
   candidates: Alert[],
   state: State,
-  nowSeconds: number = Math.floor(Date.now() / 1000),
-): { toAnnounce: Alert[]; next: State } {
-  const next: State = { announced: {}, failures: {} };
-  const toAnnounce: Alert[] = [];
-  for (const alert of candidates) {
-    const fp = fingerprint(alert);
-    // Keep the failure count only while the alert text is unchanged; a new version starts over.
-    const failed = state.failures?.[alert.id];
-    const sameVersion = failed?.fp === fp ? failed : undefined;
-    if (sameVersion) next.failures![alert.id] = sameVersion;
-    if (state.announced[alert.id] === fp) {
-      next.announced[alert.id] = fp;
-    } else if ((sameVersion?.retryAt ?? 0) > nowSeconds) {
-      // Still due, but not yet: leave it unannounced so a later poll picks it up.
-    } else {
-      next.announced[alert.id] = fp;
-      toAnnounce.push(alert);
-    }
-  }
-  return { toAnnounce, next };
-}
-
-/**
- * After a failed rewrite, decide whether to try again (#65), so an alert Claude can't rewrite
- * doesn't cost a call every poll. Retries wait retryDelaySeconds(). An "api" failure is
- * retried until the alert ends; an "output" failure is given up after MAX_OUTPUT_ATTEMPTS.
- * Giving up leaves the alert marked as announced - like a safety-blocked message - and a
- * changed alert (new fingerprint) gets a fresh start.
- */
-export function afterRewriteFailure(
-  next: State,
-  alert: Alert,
-  kind: RewriteFailure,
   nowSeconds: number,
-): { retry: boolean; attempts: number; retryInSeconds: number } {
-  const fp = fingerprint(alert);
-  next.failures ??= {};
-  const prev = next.failures[alert.id]?.fp === fp ? next.failures[alert.id] : undefined;
-  const attempts = (prev?.n ?? 0) + 1;
-  const bad = (prev?.bad ?? 0) + (kind === "output" ? 1 : 0);
-  const retry = kind === "api" || bad < MAX_OUTPUT_ATTEMPTS;
-  const retryInSeconds = retry ? retryDelaySeconds(attempts) : 0;
-  next.failures[alert.id] = { fp, n: attempts, bad, ...(retry && { retryAt: nowSeconds + retryInSeconds }) };
-  if (retry) delete next.announced[alert.id]; // offered again once the wait is over
-  else next.announced[alert.id] = fp; // given up: not offered again until the text changes
-  return { retry, attempts, retryInSeconds };
+  limits: Limits = DEFAULT_LIMITS,
+): { toAnnounce: Alert[]; next: State; deferred: number; flood: boolean } {
+  const next = emptyState();
+  const fresh: Alert[] = [];
+  for (const alert of candidates) {
+    carry(next, state, alert.id, nowSeconds);
+    if (own(state.announced, alert.id) === fingerprint(alert)) continue; // already announced
+    const sent = own(state.lastSent, alert.id);
+    if (sent !== undefined && nowSeconds - sent < limits.minReannounceSeconds) continue; // too soon
+    fresh.push(alert);
+  }
+  carryVanished(next, state, nowSeconds, limits.rememberSeconds);
+
+  if (fresh.length > limits.floodAbove) {
+    for (const alert of fresh) next.announced[alert.id] = fingerprint(alert);
+    return { toAnnounce: [], next, deferred: 0, flood: true };
+  }
+
+  // Alerts over the cap keep their old entry (or none), so they are still new on the next poll.
+  const toAnnounce = fresh.slice(0, limits.maxPerTick);
+  for (const alert of toAnnounce) {
+    next.announced[alert.id] = fingerprint(alert);
+    next.lastSent[alert.id] = nowSeconds;
+  }
+  return { toAnnounce, next, deferred: fresh.length - toAnnounce.length, flood: false };
 }
 
-/** A successful rewrite clears the alert's failure count. */
-export function clearRewriteFailures(next: State, alertId: string): void {
-  delete next.failures?.[alertId];
+/** Forget an alert completely, so the next poll treats it as new. */
+export function forget(state: State, id: string): void {
+  delete state.announced[id];
+  if (state.lastSeen) delete state.lastSeen[id];
+  if (state.lastSent) delete state.lastSent[id];
+}
+
+/** A copy of `state` without the given alert ids. */
+export function without(state: State, ids: Iterable<string>): State {
+  const copy: State = {
+    announced: Object.assign(emptyMap<string>(), state.announced),
+    lastSeen: Object.assign(emptyMap<number>(), state.lastSeen),
+    lastSent: Object.assign(emptyMap<number>(), state.lastSent),
+  };
+  for (const id of ids) forget(copy, id);
+  return copy;
 }
 
 /** Returns null when there is no state file yet (first run). */
-export async function loadState(path: string): Promise<State | null> {
+export async function loadState(path: string): Promise<SavedState | null> {
   try {
-    return JSON.parse(await readFile(path, "utf8")) as State;
+    return JSON.parse(await readFile(path, "utf8")) as SavedState;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
   }
 }
 
-export async function saveState(path: string, state: State): Promise<void> {
+export async function saveState(path: string, state: SavedState): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.tmp`;
   await writeFile(tmp, JSON.stringify(state, null, 2));
