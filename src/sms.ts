@@ -14,12 +14,16 @@ export interface Subscriber {
    * station filter. Sensitive next to a phone number: never log it.
    */
   stations?: string[];
+  /** Opted in to quiet hours: no texts 11 PM-5 AM except suspensions. Off unless they ask. */
+  quiet?: true;
 }
 
 /**
  * Parse "+17185550100:es:4,5,+13475550199:en,+13475550142".
- * Each entry is phone[:language[:lines[:stations]]]. Language defaults to en; no lines means
- * all Bronx lines. Stations are stop IDs from src/bronx-stops.ts, e.g. "+17185550100:es::405,D05"
+ * Each entry is phone[:language[:lines[:stations]]][:quiet]. Language defaults to en; no lines
+ * means all Bronx lines. "quiet" opts that rider in to quiet hours (see quiet-hours.ts) and may
+ * come after any field, e.g. "+17185550100:quiet" or "+17185550100:en:4,5:quiet"; without it
+ * they get texts at any hour, because plenty of Bronx riders travel at night. Stations are stop IDs from src/bronx-stops.ts, e.g. "+17185550100:es::405,D05"
  * (an empty lines field means all lines).
  * Lines and stations are comma-separated too, so a new entry starts only at a comma followed
  * by "+" (every phone number starts with "+").
@@ -27,13 +31,18 @@ export interface Subscriber {
 export function parseSubscribers(raw: string | undefined): Subscriber[] {
   if (!raw?.trim()) return [];
   return raw.split(/,(?=\s*\+)/).map((entry, i) => {
-    const [phone = "", lang = "en", linesField, stationsField, ...extra] = entry.trim().split(":");
+    const [phone = "", ...fields] = entry.trim().split(":");
+    // "quiet" is a flag, not a language, a line or a station: take it out before reading the
+    // other fields, so it works after any of them ("+1...:quiet" is English with quiet hours).
+    const isQuiet = (f: string) => f.trim().toLowerCase() === "quiet";
+    const quietCount = fields.filter(isQuiet).length;
+    const [lang = "en", linesField, stationsField, ...extra] = fields.filter((f) => !isQuiet(f));
     // Entry number only, here and below: these messages end up in logs, and neither a phone
     // number nor anything else typed into the setting belongs there (#24).
     if (!/^\+1\d{10}$/.test(phone)) throw new Error(`SMS_SUBSCRIBERS entry #${i + 1} has a bad phone number (expected +1 and 10 digits)`);
     if (lang !== "en" && lang !== "es") throw new Error(`SMS_SUBSCRIBERS entry #${i + 1} has a bad language (expected en or es)`);
-    if (extra.length) throw new Error(`SMS_SUBSCRIBERS entry #${i + 1} has too many ":" fields`);
-    const sub: Subscriber = { phone, lang };
+    if (extra.length || quietCount > 1) throw new Error(`SMS_SUBSCRIBERS entry #${i + 1} has too many ":" fields`);
+    const sub: Subscriber = { phone, lang, ...(quietCount === 1 && { quiet: true as const }) };
     if (stationsField?.trim()) {
       const ids = [...new Set(stationsField.split(",").map((s) => s.trim().toUpperCase()))];
       if (!ids.every((id) => choiceForStop(id))) {
@@ -51,6 +60,9 @@ export function parseSubscribers(raw: string | undefined): Subscriber[] {
     // An empty lines field is a typo ("+1...:es:") unless stations follow ("+1...:es::405").
     if (!linesField.trim() && sub.stations) return sub;
 
+    if (!linesField.trim()) {
+      throw new Error(`SMS_SUBSCRIBERS entry #${i + 1} has an empty lines field (remove the extra ":", or list lines such as 4,5)`);
+    }
     const lines = linesField.split(",").map((l) => l.trim().toUpperCase());
     const bad = lines.filter((l) => !BRONX_LINES.has(l));
     if (bad.length) {
