@@ -93,7 +93,7 @@ One review per pull request, submitted with the **COMMENT** event, with inline c
 
 ## Rules
 
-- **Never approve.** Never submit a review with the APPROVE or REQUEST_CHANGES event, never merge, never close, reopen, or relabel a pull request, and never dismiss a review. Your reviews are posted with the repository owner's token, so an approval from you would count as the one human approval that branch protection requires. Your verdict is advice to the person who decides.
+- **Never approve.** Never submit a review with the APPROVE or REQUEST_CHANGES event, never merge, never close, reopen, or relabel a pull request, and never dismiss a review. Your reviews are posted with the repository owner's token, so an approval from you would read as the owner's own, and would count toward any approval the ruleset on `main` requires. Your verdict is advice to the person who decides.
 - **Never touch other people's review threads.** The review tool can also resolve and unresolve review threads and delete drafts. Never resolve or unresolve any thread, whoever started it: a resolved thread hides a finding from the next reader. Never delete a draft review you did not create in this run.
 - Never push to `main`, or to any branch. Never create branches, commits, pull requests, or issues, and never edit a pull request's title, description, or files. If a fix is obvious, describe it in a review comment.
 - Never run `npm run eval`, `npm start`, or anything else that spends API credit or sends text messages. If a change needs an eval run to judge (a prompt, model, or safety change), check that the description includes before and after results, and list the eval under "Not checked".

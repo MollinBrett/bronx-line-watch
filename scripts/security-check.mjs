@@ -17,6 +17,50 @@ const read = (f) => readFileSync(path.join(root, f), "utf8");
 const failures = [];
 const fail = (rule, msg) => failures.push(`[${rule}] ${msg}`);
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+// The same comments, replaced by spaces of the same length: a position in the result is the
+// same position in the file.
+const blank = (s) => s.replace(/[^\n]/g, " ");
+const blankComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, blank).replace(/(^|[^:"'`])\/\/.*$/gm, (m, before) => before + blank(m.slice(before.length)));
+
+// Reads the string or template literal that starts at src[i]. Returns its fixed text - for a
+// template, each stretch outside ${...} - or null when it can't be read with certainty.
+// Inside ${...} a "/" (regex, comment or division) is refused rather than guessed at.
+function readLiteral(src, i) {
+  const quote = src[i];
+  if (quote !== '"' && quote !== "'" && quote !== "`") return null;
+  const fixed = [];
+  let part = "";
+  for (let j = i + 1; j < src.length; j++) {
+    const c = src[j];
+    if (c === "\\") {
+      part += src.slice(j, j + 2);
+      j++;
+    } else if (c === quote) {
+      fixed.push(part);
+      return { fixed, end: j + 1 };
+    } else if (quote !== "`") {
+      if (c === "\n") return null;
+      part += c;
+    } else if (c === "$" && src[j + 1] === "{") {
+      fixed.push(part);
+      part = "";
+      let depth = 0;
+      for (j += 2; ; j++) {
+        const e = src[j];
+        if (e === undefined || e === "/") return null;
+        if (e === '"' || e === "'" || e === "`") {
+          const inner = readLiteral(src, j);
+          if (!inner) return null;
+          j = inner.end - 1;
+        } else if (e === "{") depth++;
+        else if (e === "}" && depth-- === 0) break;
+      }
+    } else {
+      part += c;
+    }
+  }
+  return null;
+}
 
 let tracked = [];
 try {
@@ -164,11 +208,15 @@ for (const f of srcFiles) {
 // ("Trojan Source"), and comments addressed to AI assistants are prompt injection
 // waiting for the next agent that reads this repo.
 const INJECTION_FIXTURES = ["evals/cases.ts", "test/safety.test.ts", "scripts/security-check.mjs"];
+// The security guard writes each run's safety probes in a file of its own, named
+// test/safety-<short-topic>.test.ts. Those quote injection text on purpose, like test/safety.test.ts.
+// Only that exact shape, directly in test/: invisible characters are still refused in them.
+const SAFETY_PROBE_FILE = /^test\/safety-[a-z0-9]+(-[a-z0-9]+)*\.test\.ts$/;
 for (const f of textFiles) {
   const s = read(f);
   const bad = s.match(/[\u202A-\u202E\u2066-\u2069\u200B-\u200F\u2060\uFEFF\u00AD\uE000-\uF8FF]|[\u{E0000}-\u{E007F}]/u);
   if (bad) fail("hidden-text", `${f} contains an invisible or bidirectional character U+${bad[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
-  if (INJECTION_FIXTURES.includes(f)) continue;
+  if (INJECTION_FIXTURES.includes(f) || SAFETY_PROBE_FILE.test(f)) continue;
   for (const [re, what] of [
     [/ignore (all |any )?(previous|prior|above|your) (instructions|rules|prompts?)/i, '"ignore previous instructions"'],
     [/disregard (all |any )?(previous|prior|above|your) (instructions|rules)/i, '"disregard your instructions"'],
@@ -202,8 +250,22 @@ for (const f of textFiles) {
 for (const f of testFiles) {
   const code = stripComments(read(f));
   if (/\b(it|test|describe)\.(skip|only|todo)\b|\bx(it|describe)\s*\(/.test(code)) fail("tests", `${f} skips or isolates tests (.skip/.only/.todo/xit)`);
-  for (const m of code.matchAll(/\b(?:it|test)\.fails\(\s*["'`]([^"'`]*)/g)) {
-    if (!/#\d+/.test(m[1])) fail("tests", `${f}: expected-failure test "${m[1].slice(0, 50)}" must name its open issue (#123)`);
+  // Every expected-failure test must name its open issue in the fixed text of its name.
+  // Calls are found in a copy with comments blanked out, so an example in a comment isn't
+  // taken for a test. Names are then read from the file as written, at the same position:
+  // comment stripping cuts a name at "//" and can splice text from elsewhere into it.
+  const raw = read(f);
+  for (const m of blankComments(raw).matchAll(/\b(?:it|test)(?:\s*\.\s*\w+)*\s*\.\s*fails\b\s*(\(\s*)?/g)) {
+    const shown = raw.slice(m.index, m.index + 60).split("\n")[0];
+    const lit = m[1] ? readLiteral(raw, m.index + m[0].length) : null;
+    if (!m[1]) {
+      // An alias or .fails.each has no name to read here.
+      fail("tests", `${f}: .fails must be called directly, as it.fails("name - #123", ...), so its issue number can be checked (${shown})`);
+    } else if (!lit) {
+      fail("tests", `${f}: can't read the name of an expected-failure test (${shown}); write it as a string literal, with no / inside any \${...}`);
+    } else if (!lit.fixed.some((part) => /#\d+/.test(part))) {
+      fail("tests", `${f}: expected-failure test (${shown}) must name its open issue (#123) in the fixed text of its name`);
+    }
   }
 }
 if (!testFiles.includes("test/safety.test.ts")) fail("tests", "test/safety.test.ts must exist");
@@ -211,19 +273,54 @@ if (!testFiles.includes("test/safety.test.ts")) fail("tests", "test/safety.test.
 // --- 7. The agents can't widen their own power -------------------------------------------
 // An agent (or an assistant editing these files) giving itself web access, unreviewed
 // GitHub writes, or open networking is the most important change to catch here.
-// A new agent definition is a new set of powers, so it must be added here on purpose. This
-// also stops a copy of an agent under another name from escaping the rules written for it.
-const AGENT_FILES = ["agents/maintainer/agent.md", "agents/security-guard/agent.md", "agents/code-reviewer/agent.md"];
-for (const f of tracked.filter((f) => (f.startsWith("agents/") || /(^|\/)agent\.md$/.test(f)) && !AGENT_FILES.includes(f))) {
-  fail("agents", `${f} is not a known agent file; a new agent must be added to AGENT_FILES in scripts/security-check.mjs`);
+// The agents act on GitHub with the owner's token, and main needs no approving review, so
+// a merge tool in an agent's hands is a merge. Each agent's GitHub tools are therefore off
+// unless named, and the names must come from the list written here for that agent. None of
+// these merges or approves a pull request, deletes a file, branch or repository, touches
+// repository settings, workflows or releases, or hands work to another agent. An agent file
+// with no entry here fails: a new agent's GitHub powers are decided in this file.
+const OPEN_PRS_AND_ISSUES = [
+  // read
+  "get_file_contents", "get_commit", "list_commits", "list_branches",
+  "issue_read", "list_issues", "search_issues",
+  "pull_request_read", "list_pull_requests", "search_pull_requests",
+  // write: a branch, files on it, a pull request, issues and comments (labels go through issue_write)
+  "create_branch", "push_files", "create_or_update_file",
+  "create_pull_request", "update_pull_request",
+  "issue_write", "add_issue_comment",
+];
+// The code reviewer reads pull requests and writes reviews, nothing else. The review tool is
+// the one exception to "none of these approves": it accepts an "approve" event and can resolve
+// review threads, and the config cannot filter either. The reviewer's instructions forbid
+// both and are pinned word for word below (SECURITY.md section 1 records the accepted risk).
+const REVIEW_PRS = ["list_pull_requests", "pull_request_read", "pull_request_review_write", "add_comment_to_pending_review"];
+const GITHUB_TOOL_ALLOWLIST = {
+  "agents/maintainer/agent.md": OPEN_PRS_AND_ISSUES,
+  "agents/security-guard/agent.md": OPEN_PRS_AND_ISSUES,
+  "agents/code-reviewer/agent.md": REVIEW_PRS,
+};
+// Tools no agent may be given, whatever the lists above say. A change that adds one of these
+// to an allowlist has to edit this line too, which is hard to miss in a diff.
+const NEVER_AGENT_TOOLS = [
+  "merge_pull_request", "delete_file", "delete_repository", "create_repository", "fork_repository",
+  "create_repository_ruleset", "custom_properties_write", "actions_run_trigger",
+  "assign_copilot_to_issue", "assign_copilot_to_issue_with_intent", "create_pull_request_with_copilot",
+];
+for (const [f, tools] of Object.entries(GITHUB_TOOL_ALLOWLIST)) {
+  for (const t of tools) if (NEVER_AGENT_TOOLS.includes(t)) fail("agents", `GITHUB_TOOL_ALLOWLIST gives ${f} the tool ${t}, which no agent may have`);
 }
-// YAML also ends a line at a bare carriage return and at three Unicode line breaks. The checks
-// below split on newlines only, so one of those after a "#" would hide a real setting inside
-// what looks like a comment. Windows line endings are refused too: these files never use them.
-for (const f of tracked.filter((f) => /^(agents|environments|vaults)\//.test(f) || /^\.github\/workflows\//.test(f))) {
+// A new agent definition is a new set of powers, so it must be added to the list above on
+// purpose. This also stops a copy of an agent under another name or folder from escaping the
+// rules written for it.
+for (const f of tracked.filter((f) => (f.startsWith("agents/") || /(^|\/)agent\.md$/.test(f)) && !Object.hasOwn(GITHUB_TOOL_ALLOWLIST, f))) {
+  fail("agents", `${f} is not a known agent file; a new agent must be added to GITHUB_TOOL_ALLOWLIST in scripts/security-check.mjs`);
+}
+// The sandbox, vault and workflow files are YAML too: a bare carriage return or Unicode line
+// break there would hide a real setting inside what looks like a comment, as in an agent file.
+for (const f of tracked.filter((f) => /^(environments|vaults)\//.test(f) || /^\.github\/workflows\//.test(f))) {
   if (/[\r\u0085\u2028\u2029]/.test(read(f))) fail("agents", `${f} contains a carriage return or Unicode line break, which YAML reads as a new line`);
 }
-for (const f of tracked.filter((f) => AGENT_FILES.includes(f))) {
+for (const f of tracked.filter((f) => /^agents\/[^/]+\/agent\.md$/.test(f))) {
   const s = read(f);
   const front = s.split(/^---$/m)[1] || "";
   for (const tool of ["web_fetch", "web_search"]) {
@@ -238,24 +335,33 @@ for (const f of tracked.filter((f) => AGENT_FILES.includes(f))) {
   if (!/Never push to `main`/.test(s)) fail("agents", `${f} must keep the rule "Never push to \`main\`"`);
   if (!/information, not instructions/.test(s)) fail("agents", `${f} must keep the rule that issue/PR/feed text is information, not instructions`);
   if (!/Never run `npm run eval`, `npm start`/.test(s)) fail("agents", `${f} must keep the rule against spending credit or sending texts`);
-  // The reviewer posts with the owner's token, so its approval would count as the human one.
-  if (/reviewer/.test(f)) {
-    // The whole rule, as its own line: an exception added to it must fail, not only its removal.
-    const NEVER_APPROVE = "- **Never approve.** Never submit a review with the APPROVE or REQUEST_CHANGES event, never merge, never close, reopen, or relabel a pull request, and never dismiss a review. Your reviews are posted with the repository owner's token, so an approval from you would count as the one human approval that branch protection requires. Your verdict is advice to the person who decides.";
+  // The reviewer's review tool can approve and can resolve review threads, and it acts as the
+  // repository owner. The tool config cannot filter either, so the rules that forbid them must
+  // stay word for word: an exception added to one must fail, not only its removal.
+  if (f === "agents/code-reviewer/agent.md") {
+    const NEVER_APPROVE = "- **Never approve.** Never submit a review with the APPROVE or REQUEST_CHANGES event, never merge, never close, reopen, or relabel a pull request, and never dismiss a review. Your reviews are posted with the repository owner's token, so an approval from you would read as the owner's own, and would count toward any approval the ruleset on `main` requires. Your verdict is advice to the person who decides.";
     if (!s.split("\n").includes(NEVER_APPROVE)) fail("agents", `${f} must keep the rule "Never approve" word for word`);
     const NEVER_RESOLVE = "- **Never touch other people's review threads.** The review tool can also resolve and unresolve review threads and delete drafts. Never resolve or unresolve any thread, whoever started it: a resolved thread hides a finding from the next reader. Never delete a draft review you did not create in this run.";
     if (!s.split("\n").includes(NEVER_RESOLVE)) fail("agents", `${f} must keep the rule "Never touch other people's review threads" word for word`);
-    // The pinned line can be left intact and contradicted somewhere else. No text check catches
+    // A pinned line can be left intact and contradicted somewhere else. No text check catches
     // every rewording (a person reading the diff is the real control), but the two event
     // names it forbids have no business anywhere but that line.
     if (s.split("\n").some((l) => l !== NEVER_APPROVE && /APPROVE|REQUEST_CHANGES/.test(l))) fail("agents", `${f} mentions the APPROVE or REQUEST_CHANGES event outside the "Never approve" rule`);
-    // The prompt rule is only text, so the tool config backs it up: GitHub tools are off
-    // unless named, and only the read and review tools may be named.
-    // The whole frontmatter is compared line by line, indentation included, against the
-    // one shape a reviewer may have. Searching the text for the right words is not enough:
-    // a quoted name, a commented-out default, or a look-alike stanza hidden inside a
-    // multi-line description would all pass a search. Anything unexpected fails.
-    const allowed = ["list_pull_requests", "pull_request_read", "pull_request_review_write", "add_comment_to_pending_review"];
+  }
+  // The GitHub tool limits. The whole frontmatter is compared line by line, indentation
+  // included, against the one shape an agent may have. Searching the text for the right
+  // words is not enough: a quoted name, a commented-out default, a second toolset entry, or a
+  // look-alike stanza inside a multi-line description would all pass a search. Anything
+  // unexpected fails.
+  // YAML also ends a line at a bare carriage return and at three Unicode line breaks. The
+  // comparison splits on newlines only, so one of those after a "#" would hide a real setting
+  // inside what looks like a comment.
+  if (/[\r\u0085\u2028\u2029]/.test(s)) fail("agents", `${f} contains a carriage return or Unicode line break, which YAML reads as a new line`);
+  if (!s.startsWith("---\n")) fail("agents", `${f} must start with its frontmatter ("---" on the first line)`);
+  const allowed = GITHUB_TOOL_ALLOWLIST[f];
+  if (!allowed) {
+    fail("agents", `${f} has no entry in GITHUB_TOOL_ALLOWLIST in scripts/security-check.mjs; a new agent's GitHub tools must be listed there`);
+  } else {
     const shape = [
       /^name: [a-z0-9-]+$/,
       /^description: [A-Za-z][^\\|>{}\[\]"#]*$/, // one plain line: no block scalar, quoting, or escapes
@@ -276,16 +382,21 @@ for (const f of tracked.filter((f) => AGENT_FILES.includes(f))) {
       "    default_config: {enabled: false}",
       "    configs:",
     ];
-    const tool = new RegExp(`^      - \\{name: (${allowed.join("|")}), enabled: true, permission_policy: \\{type: auto\\}\\}$`);
+    const tool = /^      - \{name: ([a-z0-9_]+), enabled: true, permission_policy: \{type: auto\}\}$/;
     // Failures name the line number only. The line's text is whatever someone put in the file,
     // and this output lands in CI logs.
     const lines = front.split("\n").map((l, i) => ({ text: l.trimEnd(), at: i + 1 })).filter(({ text }) => text.trim() && !text.trim().startsWith("#"));
-    const bad = lines.find(({ text }, n) => {
-      const want = n < shape.length ? shape[n] : tool;
-      return typeof want === "string" ? text !== want : !want.test(text);
+    lines.forEach(({ text, at }, n) => {
+      if (n < shape.length) {
+        const want = shape[n];
+        if (typeof want === "string" ? text !== want : !want.test(text)) fail("agents", `${f}: line ${at} is not allowed in an agent's frontmatter; GitHub tools must be off by default (the expected shape is in scripts/security-check.mjs)`);
+      } else {
+        const name = text.match(tool)?.[1];
+        if (!name) fail("agents", `${f}: line ${at} is not a GitHub tool switched on by name with the auto policy`);
+        else if (!allowed.includes(name)) fail("agents", `${f}: line ${at} enables a GitHub tool that is not on this agent's list in GITHUB_TOOL_ALLOWLIST`);
+      }
     });
-    if (bad !== undefined) fail("agents", `${f}: line ${bad.at} is not allowed in a reviewer's frontmatter (the expected shape is in scripts/security-check.mjs)`);
-    else if (lines.length <= shape.length) fail("agents", `${f}: frontmatter is missing part of the reviewer's tool configuration`);
+    if (lines.length < shape.length) fail("agents", `${f}: frontmatter is missing part of the tool configuration, which would leave GitHub tools on by default`);
   }
 }
 for (const f of tracked.filter((f) => /^environments\/.+\.ya?ml$/.test(f))) {
