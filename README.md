@@ -128,4 +128,4 @@ disk to the service (for example at `/var/data`) and set `STATE_FILE=/var/data/s
 Until then, set `PAUSED=true` as well to be sure it stays off.
 
 ## What's next
-New here? Start with [docs/ONBOARDING.md](docs/ONBOARDING.md). Open work: [docs/starter-issues.md](docs/starter-issues.md).
+New here? Start with [docs/ONBOARDING.md](docs/ONBOARDING.md). Where this is heading: [docs/AUTONOMY.md](docs/AUTONOMY.md). Open work: [docs/starter-issues.md](docs/starter-issues.md).
