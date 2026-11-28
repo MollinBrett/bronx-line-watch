@@ -160,6 +160,8 @@ beforeEach(() => {
     MAX_TEXTS_PER_HOUR: undefined,
     MAX_TEXTS_PER_DAY: undefined,
     MAX_SAFETY_BLOCKS_IN_A_ROW: undefined,
+    BLW_CLAUDE_MODEL: undefined,
+    BLW_CLAUDE_EFFORT: undefined,
     CLAUDE_MODEL: undefined,
     CLAUDE_EFFORT: undefined,
   });
