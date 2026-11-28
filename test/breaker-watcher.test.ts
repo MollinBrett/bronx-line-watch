@@ -53,6 +53,8 @@ const HOUR = 60 * MINUTE;
 /** What the watcher tried to send, in order. */
 let sent: { via: "telegram" | "sms"; to: string; text: string }[] = [];
 let feed: string[] = [];
+/** The MTA's category for every alert in the fake feed. */
+let feedType = "Delays";
 let telegramDown = false;
 let twilioDown = false;
 /** Called just before each text would reach Twilio, with how many went out before it. Throw to stop it. */
@@ -94,6 +96,7 @@ const withLink = { stop_reason: "end_turn", parsed_output: { en: "[4] delayed. R
 beforeEach(() => {
   sent = [];
   feed = [];
+  feedType = "Delays";
   telegramDown = false;
   twilioDown = false;
   beforeText = null;
@@ -117,7 +120,7 @@ beforeEach(() => {
           alert: {
             informed_entity: [{ route_id: "4" }],
             header_text: { translation: [{ text: `[4] trains are delayed (${id}).`, language: "en" }] },
-            "transit_realtime.mercury_alert": { alert_type: "Delays" },
+            "transit_realtime.mercury_alert": { alert_type: feedType },
           },
         }));
         return new Response(JSON.stringify({ entity }), { status: 200 });
@@ -813,6 +816,14 @@ describe("quiet hours", () => {
     expect(publicPosts()).toHaveLength(2);
     // Only the text that went out counts toward the breaker's limits.
     expect(Object.values(state().breaker.texts as Record<string, number>).reduce((n, count) => n + count, 0)).toBe(1);
+  });
+
+  it("at night, still texts a suspension to the rider who asked for quiet hours", async () => {
+    vi.setSystemTime(MIDNIGHT_NY);
+    feedType = "Part Suspended";
+    await pollWith("a");
+    await pollWith("a", "b");
+    expect(texts().map((t) => t.to).sort()).toEqual(["+13475550199", "+17185550100"]);
   });
 
   it("during the day, texts both", async () => {

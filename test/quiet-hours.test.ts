@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isQuietHours, shouldSendSms, textSubscribers } from "../src/quiet-hours.js";
+import { getsThroughQuietHours, isQuietHours, shouldSendSms, textSubscribers } from "../src/quiet-hours.js";
 import type { Subscriber } from "../src/sms.js";
 import { makeAlert } from "./helpers.js";
 
@@ -27,6 +27,43 @@ describe("isQuietHours", () => {
     // 12:00 UTC is 8 AM in New York.
     expect(isQuietHours(new Date("2026-07-16T12:00:00Z"))).toBe(false);
   });
+});
+
+describe("isQuietHours on the nights the clocks change", () => {
+  const quietMinutes = (fromUtc: string) => {
+    const start = Date.parse(fromUtc);
+    let count = 0;
+    for (let m = 0; m < 24 * 60; m++) if (isQuietHours(new Date(start + m * 60_000))) count++;
+    return count;
+  };
+
+  // Each window runs noon to noon New York time, so it holds exactly one night.
+  it("an ordinary night has 6 quiet hours", () => expect(quietMinutes("2026-01-15T17:00:00Z")).toBe(360));
+  it("spring forward (Mar 8, 2026): the night is an hour shorter", () => expect(quietMinutes("2026-03-07T17:00:00Z")).toBe(300));
+  it("fall back (Nov 1, 2026): the night is an hour longer", () => expect(quietMinutes("2026-10-31T16:00:00Z")).toBe(420));
+
+  it("the repeated 1 AM hour on Nov 1 is quiet both times", () => {
+    expect(isQuietHours(new Date("2026-11-01T05:30:00Z"))).toBe(true); // 1:30 AM EDT
+    expect(isQuietHours(new Date("2026-11-01T06:30:00Z"))).toBe(true); // 1:30 AM EST
+    expect(isQuietHours(new Date("2026-11-01T10:00:00Z"))).toBe(false); // 5:00 AM EST
+  });
+});
+
+describe("getsThroughQuietHours", () => {
+  it.each(["Suspended", "Part Suspended", "SUSPENDED", "suspended", "Suspension", "No Scheduled Service", "Unknown", ""])(
+    "wakes a rider for %j",
+    (type) => expect(getsThroughQuietHours(type)).toBe(true),
+  );
+
+  it.each(["Delays", "Reduced Service", "Stops Skipped", "Boarding Change", "Station Notice", "Reroute", "Multiple Changes"])(
+    "does not wake a rider for %j",
+    (type) => expect(getsThroughQuietHours(type)).toBe(false),
+  );
+
+  it.each(["Planned - Suspended", "Planned - Part Suspended", "planned - suspended"])(
+    "does not wake a rider for planned work (%j)",
+    (type) => expect(getsThroughQuietHours(type)).toBe(false),
+  );
 });
 
 describe("shouldSendSms", () => {

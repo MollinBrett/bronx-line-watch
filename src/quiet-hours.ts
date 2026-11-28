@@ -16,17 +16,32 @@ const nyHour = new Intl.DateTimeFormat("en-US", {
 /** True between 11:00 PM and 4:59 AM in New York, whatever time zone the server runs in. */
 export function isQuietHours(date: Date): boolean {
   const hour = Number(nyHour.formatToParts(date).find((p) => p.type === "hour")?.value);
+  // An hour that can't be read counts as quiet: a rider who asked not to be woken isn't.
+  if (!Number.isInteger(hour)) return true;
   return hour >= QUIET_START_HOUR || hour < QUIET_END_HOUR;
+}
+
+/**
+ * Is this the kind of alert a rider is texted about even in quiet hours? The type is the MTA's
+ * own wording, so this leans toward yes: any spelling of a suspension ("Suspended", "Part
+ * Suspended", "SUSPENDED", "Suspension"), "No Scheduled Service", and an alert whose type the
+ * feed left out. Waking someone for nothing is the smaller mistake. Planned work is known days
+ * ahead and never wakes anyone.
+ */
+export function getsThroughQuietHours(type: string): boolean {
+  const t = type.trim();
+  if (/^planned\b/i.test(t)) return false;
+  return /suspen|no scheduled service/i.test(t) || t === "" || /^unknown$/i.test(t);
 }
 
 /**
  * Should this alert be texted to this subscriber right now? Quiet hours are opt-in: New Yorkers
  * keep odd hours, and someone waiting on a platform at 2 AM needs the delay text. Only riders
  * who asked for quiet hours are held back at night, and even they still get suspensions
- * (e.g. "Suspended", "Part Suspended"): those can strand a rider. Telegram is not affected (#19).
+ * (see getsThroughQuietHours): those can strand a rider. Telegram is not affected (#19).
  */
 export function shouldSendSms(alert: Alert, sub: Subscriber, now: Date): boolean {
-  return !sub.quiet || !isQuietHours(now) || alert.type.includes("Suspended");
+  return !sub.quiet || !isQuietHours(now) || getsThroughQuietHours(alert.type);
 }
 
 /**

@@ -62,6 +62,12 @@ describe("parseSubscribers", () => {
       { phone: "+17185550100", lang: "es", stations: ["405", "D05"], quiet: true },
       { phone: "+13475550199", lang: "en", stations: ["405"], quiet: true },
     ]);
+    // The flag works without a language (English), and after any field.
+    expect(parseSubscribers("+17185550100:quiet,+13475550199:quiet:es:4")).toEqual([
+      { phone: "+17185550100", lang: "en", quiet: true },
+      { phone: "+13475550199", lang: "es", lines: ["4"], quiet: true },
+    ]);
+    expect(() => parseSubscribers("+17185550100:es::quiet")).toThrow(/entry #1 has an empty lines field/);
     expect(() => parseSubscribers("+17185550100:es:quiet:quiet")).toThrow(/too many/);
     expect(() => parseSubscribers("+17185550100:es:4:quite")).toThrow(/entry #1/); // a typo is an error, not ignored
   });
