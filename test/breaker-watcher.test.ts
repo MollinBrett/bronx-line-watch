@@ -799,3 +799,34 @@ describe("an alert Claude can't rewrite", () => {
     expect(texts()).toHaveLength(2);
   });
 });
+
+// Quiet hours (#19), through the real main.ts. The rules are tested in test/quiet-hours.test.ts.
+describe("quiet hours", () => {
+  const MIDNIGHT_NY = Date.parse("2026-11-20T05:00:00Z");
+  beforeEach(() => setEnv({ SMS_SUBSCRIBERS: "+17185550100:es:quiet,+13475550199:en" }));
+
+  it("at night, texts only the rider who didn't ask for them, and still posts to Telegram", async () => {
+    vi.setSystemTime(MIDNIGHT_NY);
+    await pollWith("a");
+    await pollWith("a", "b");
+    expect(texts().map((t) => t.to)).toEqual(["+13475550199"]);
+    expect(publicPosts()).toHaveLength(2);
+    // Only the text that went out counts toward the breaker's limits.
+    expect(Object.values(state().breaker.texts as Record<string, number>).reduce((n, count) => n + count, 0)).toBe(1);
+  });
+
+  it("during the day, texts both", async () => {
+    await pollWith("a");
+    await pollWith("a", "b");
+    expect(texts().map((t) => t.to).sort()).toEqual(["+13475550199", "+17185550100"]);
+  });
+
+  it("does not send a held-back text in the morning", async () => {
+    vi.setSystemTime(MIDNIGHT_NY);
+    await pollWith("a");
+    await pollWith("a", "b");
+    later(8 * HOUR);
+    await pollWith("a", "b");
+    expect(texts().map((t) => t.to)).toEqual(["+13475550199"]);
+  });
+});

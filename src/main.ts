@@ -18,6 +18,7 @@ import {
 import { textworthy } from "./filter.js";
 import { fetchAlerts, type Alert } from "./mta.js";
 import { checkClaude } from "./preflight.js";
+import { shouldSendSms, textSubscribers } from "./quiet-hours.js";
 import { ignoredRewriteSettings, rewriteAlert, rewriteFailureKind, rewriteOptionsFromEnv } from "./rewrite.js";
 import { checkRiderMessage } from "./safety.js";
 import { parseSubscribers, sendSms, smsSegments, twilioConfigFromEnv, wantsAlert } from "./sms.js";
@@ -210,7 +211,11 @@ async function announce(
   }
 
   // They only get it if they asked for one of its lines, or one of its stations (#49).
-  const recipients = twilio ? subscribers.filter((sub) => wantsAlert(sub, alert)) : [];
+  const wanted = twilio ? subscribers.filter((sub) => wantsAlert(sub, alert)) : [];
+  // Quiet hours are opt-in (#19): a rider who asked for them gets no texts at night unless it
+  // is a suspension, and a text held back is not sent in the morning. Telegram is not affected.
+  const recipients = wanted.filter((sub) => shouldSendSms(alert, sub, new Date()));
+  let heldBack = wanted.length - recipients.length;
   if (!(await maySend(recipients.length))) return;
 
   // Each channel is independent: a failure in one never blocks the other.
@@ -224,14 +229,19 @@ async function announce(
     }
   }
   if (twilio) {
-    for (const sub of recipients) {
+    // The clock is checked again before each text: sending is one request at a time, so a
+    // list started at 10:59 PM can still be running after 11. A text held back here was
+    // already counted by the breaker, which errs on the side of counting too many.
+    const late = await textSubscribers(alert, recipients, async (sub) => {
       try {
         await sendSms(twilio, sub.phone, msg[sub.lang]);
       } catch (err) {
         console.error(`[sms] failed to text ${sub.phone.slice(0, -4)}XXXX:`, err);
       }
-    }
+    });
+    heldBack += late.heldBack;
   }
+  if (heldBack) console.log(`[sms] quiet hours: ${alert.id} (${alert.type}) not texted to ${heldBack} subscriber(s) who asked for them`);
 }
 
 /**
