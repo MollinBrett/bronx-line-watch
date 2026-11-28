@@ -94,7 +94,8 @@ The pull request template lists these. Tick the ones that apply.
 
 ## 4. Setup outside the repo
 
-- **Ruleset on `main`:** pull request required, 0 approvals, status check `test` required, force pushes blocked, no bypass. Approvals stay at 0 only while every deployed agent has no merge tool (section 1): after changing an agent's tools, run `ant apply` and `npm run schedule-agents` before relying on it.
+- **Ruleset on `main`:** pull request required, status check `test` required, force pushes blocked, no bypass. Required approvals are 0 only while every deployed agent, and the version each schedule runs, has no merge tool (section 1). Until `ant apply` and `npm run schedule-agents` have both succeeded and been checked, and again before any change that widens an agent's tools, they are 1 ([docs/agents.md](docs/agents.md), step 6).
+- **Allow auto-merge: off.** The agents can push to a pull request's branch. With auto-merge on for that pull request, their commit would reach `main` when CI passes without anyone reading it.
 - **Anthropic workspace `bronx-line-watch`:** a monthly spend limit; separate API keys for Render and for each person; revoke any key that may have leaked.
 - **Render:** secrets only in Environment settings; auto-deploy from `main` only.
 - **Agents' GitHub token:** fine-grained, this repository only, Contents, Pull requests, and Issues (read/write). Nothing else. Expires every 90 days.

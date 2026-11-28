@@ -16,15 +16,21 @@ re-run `ant apply` to update an agent; the IDs live in `claude-lock.json` (commi
 
 ### 1. Protect `main`
 GitHub -> Settings -> Rules -> Rulesets -> the ruleset for `main`:
-- Require a pull request before merging, with **0 approvals**
+- Require a pull request before merging, with **1 approval** for now (step 6 lowers it to 0)
 - Require status checks to pass: `test`
 - Block force pushes
 - **No bypass list** (otherwise your admin rights flow through to the agents' token)
 
+Also on GitHub -> Settings -> General -> Pull Requests: turn **Allow auto-merge off**. The agents
+can push to a pull request's branch. With auto-merge switched on for that pull request, a commit
+an agent pushes after you looked reaches `main` as soon as `test` passes, with nobody reading it.
+
 The agents' PRs are opened with your token, so they show up as authored by you, and GitHub won't
-let you approve your own pull requests. That is why no approval is required. What keeps an agent
-from merging is not this ruleset: with 0 approvals the agents' token could merge any pull request
-whose CI is green. It is that the agents have no merge tool (see [Permissions](#permissions)).
+let you approve your own pull requests. That is why the ruleset ends up at 0 approvals. What keeps
+an agent from merging is not this ruleset: with 0 approvals the agents' token could merge any pull
+request whose CI is green. It is that the agents have no merge tool (see [Permissions](#permissions)).
+So the order matters: approvals stay at 1 until the deployed agents and their schedules are known
+to have no merge tool (step 6). An agent deployed before the tool list existed can still merge.
 The ruleset still does two jobs: it refuses a direct push to `main`, and it makes `test` pass first.
 (Later you can give the agents their own GitHub account instead.)
 
@@ -87,6 +93,18 @@ Happy with it? Start the schedules:
 npm run schedule-agents -- --unpause
 ```
 
+### 6. Check the deployed agents can't merge, then lower approvals to 0
+Do this only after steps 3 and 5 have succeeded for **both** agents. If `ant apply` refused
+anything, stop here and leave approvals at 1.
+
+- In the Console (Managed Agents -> Agents), open each agent's newest version: its GitHub tools
+  are the 17 named under [Permissions](#permissions), with no `merge_pull_request`.
+- `npm run schedule-agents` was run after that `ant apply` and printed `updated` for both
+  schedules. A schedule keeps the version it was last updated with.
+
+Then set the ruleset's required approvals to **0**. Put it back to 1 before any change that
+widens an agent's GitHub tools, and lower it again only after re-applying and re-checking.
+
 ## Knowing what the agents did
 - Every run is a session in the Console (platform.claude.com -> Managed Agents -> Sessions).
 - Their work shows up as PRs from `maintainer/*` and `security/*` branches and issues labeled `security`.
@@ -108,8 +126,10 @@ npm run schedule-agents -- --unpause
 - **The tools that stay on are `auto`:** the server runs what it judges safe and blocks what it judges
   high-risk.
 - **What the agents can still do:** push to any branch except `main`, including the branch of a pull
-  request someone else opened, and edit or close any issue or pull request. Read the whole diff before
-  you merge.
+  request someone else opened, and edit or close any issue or pull request. Read the whole diff
+  right before you merge, and never switch on auto-merge for a pull request: an agent's later push
+  to that branch would merge unread when CI passes. Keep the repository's **Allow auto-merge**
+  setting off (step 1).
 
 ## Known gap: approvals nobody answers
 Under `auto`, some calls can't be judged either way. When it can't decide, the session **pauses for a human**, and
