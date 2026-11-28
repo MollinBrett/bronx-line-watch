@@ -18,7 +18,7 @@ import {
 import { textworthy } from "./filter.js";
 import { fetchAlerts, type Alert } from "./mta.js";
 import { checkClaude } from "./preflight.js";
-import { rewriteAlert, rewriteFailureKind, rewriteOptionsFromEnv } from "./rewrite.js";
+import { ignoredRewriteSettings, rewriteAlert, rewriteFailureKind, rewriteOptionsFromEnv } from "./rewrite.js";
 import { checkRiderMessage } from "./safety.js";
 import { parseSubscribers, sendSms, smsSegments, twilioConfigFromEnv, wantsAlert } from "./sms.js";
 import {
@@ -253,6 +253,8 @@ async function tellOperators(b: Breaker, nowSeconds: number): Promise<boolean> {
 }
 
 async function main(): Promise<void> {
+  for (const warning of ignoredRewriteSettings()) console.warn(`[startup] ${warning}`);
+  console.log(`[startup] rewriting with ${rewriteOpts.model}, effort ${rewriteOpts.effort}`);
   if (settings.paused) {
     console.warn(`[startup] ${settings.paused}: watching and logging only. No Claude calls, no Telegram posts, no texts`);
   } else {

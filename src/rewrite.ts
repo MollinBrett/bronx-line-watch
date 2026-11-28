@@ -50,6 +50,18 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
  * The BLW_ prefix (Bronx Line Watch) is deliberate: Claude Code sets its own CLAUDE_EFFORT in
  * its sessions, so an unprefixed name silently changed what `npm run eval` tested (#70).
  */
+/**
+ * A warning for each old setting name that is still set while its new name is not: the old
+ * names are ignored now, so a service configured with them would quietly run on the defaults.
+ */
+export function ignoredRewriteSettings(env = process.env): string[] {
+  const warnings: string[] = [];
+  for (const [old, name] of [["CLAUDE_MODEL", "BLW_CLAUDE_MODEL"], ["CLAUDE_EFFORT", "BLW_CLAUDE_EFFORT"]] as const) {
+    if (env[old] && !env[name]) warnings.push(`${old} is set but no longer read: set ${name} instead, or the default is used`);
+  }
+  return warnings;
+}
+
 export function rewriteOptionsFromEnv(env = process.env): Required<RewriteOptions> {
   const effort = env.BLW_CLAUDE_EFFORT ?? "low";
   if (!(EFFORTS as readonly string[]).includes(effort)) {

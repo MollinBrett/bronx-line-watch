@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
-import { alertPrompt, rewriteAlert, rewriteOptionsFromEnv } from "../src/rewrite.js";
+import { alertPrompt, ignoredRewriteSettings, rewriteAlert, rewriteOptionsFromEnv } from "../src/rewrite.js";
 import { makeAlert } from "./helpers.js";
 
 function fakeClient(response: object) {
@@ -45,6 +45,17 @@ describe("rewriteOptionsFromEnv", () => {
   });
 
   // Claude Code sets its own CLAUDE_EFFORT; the app must not pick it up (#70).
+  it("warns about an old name that is set without its new one, so a service doesn't quietly fall back to the default", () => {
+    expect(ignoredRewriteSettings({})).toEqual([]);
+    expect(ignoredRewriteSettings({ BLW_CLAUDE_MODEL: "claude-sonnet-5-5", BLW_CLAUDE_EFFORT: "medium" })).toEqual([]);
+    expect(ignoredRewriteSettings({ CLAUDE_MODEL: "claude-sonnet-5-5", CLAUDE_EFFORT: "medium" })).toEqual([
+      expect.stringMatching(/^CLAUDE_MODEL is set but no longer read: set BLW_CLAUDE_MODEL/),
+      expect.stringMatching(/^CLAUDE_EFFORT is set but no longer read: set BLW_CLAUDE_EFFORT/),
+    ]);
+    // Claude Code sets CLAUDE_EFFORT in its own sessions: no warning once the app's own name is set.
+    expect(ignoredRewriteSettings({ CLAUDE_EFFORT: "max", BLW_CLAUDE_EFFORT: "low" })).toEqual([]);
+  });
+
   it("ignores the old CLAUDE_MODEL / CLAUDE_EFFORT names", () => {
     expect(rewriteOptionsFromEnv({ CLAUDE_MODEL: "claude-sonnet-5-5", CLAUDE_EFFORT: "max" })).toEqual({
       model: "claude-opus-5-5",
