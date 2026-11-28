@@ -143,6 +143,12 @@ describe("security gate", () => {
       cpSync(join(d, "agents/maintainer"), join(d, "agents/pr-helper"), { recursive: true })],
     ["open networking for the agents", "[agents]", (d) =>
       patch(d, "environments/agent-sandbox.yaml", "type: limited", "type: unrestricted")],
+    ["a new host for the agents' sandbox", "[agents]", (d) =>
+      append(d, "environments/agent-sandbox.yaml", "      - paste.example.net\n")],
+    ["all of Amazon S3 for the agents' sandbox, not just the MTA's bucket", "[agents]", (d) =>
+      patch(d, "environments/agent-sandbox.yaml", "- rrgtfsfeeds.s3.amazonaws.com", "- s3.amazonaws.com")],
+    ["another S3 bucket for the agents' sandbox", "[agents]", (d) =>
+      append(d, "environments/agent-sandbox.yaml", "      - my-bucket.s3.amazonaws.com\n")],
     ["an unreviewed dependency", "[supply-chain]", (d) =>
       patch(d, "package.json", '"zod": "4.6.7"', '"zod": "4.6.7",\n    "colorz": "^1.0.0"')],
     ["a workflow that runs with repo privileges", "[ci]", (d) =>
