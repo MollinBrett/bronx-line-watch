@@ -29,7 +29,7 @@ agent may pick them up.
 ## Autonomy and limiting the worst case (see `docs/AUTONOMY.md`)
 - #54 Put a hard ceiling on every bill (`Brett`)
 - #55 Rehearse the five-minute shutdown (`Brett`)
-- #56 Circuit breakers and a PAUSED switch (`Angel`)
+- #56 Circuit breakers and a PAUSED switch (done)
 - #57 Build the guardian: an agent that can only stop things (`Angel`)
 - #58 Write down how pull requests are actually reviewed (`Angel`, `Brett`)
 - #59 Climb the autonomy ladder: first automatic merges (`Angel`, `Brett`)

@@ -37,8 +37,8 @@ below. Anything touching rider safety, secrets, agents or CI stays near the bott
 
 | Rung | Who approves and merges | Example |
 |---|---|---|
-| 0 | A person reviews every line | Today, for everything |
-| 1 | A person approves after the reviewer agent's summary | Most changes, once #12 exists |
+| 0 | A person reviews every line | Changes to the safety check's allowlist, agent permissions, CI or the security rules, and new dependencies |
+| 1 | A person approves after a reviewer's summary | Today, for most changes: Claude Code reviews, an independent agent reviews again, and a person says merge. The reviewer agent (#12) would take this over |
 | 2 | Agent approves; a person can veto within a time window | Test-only changes; docs |
 | 3 | Agent approves and merges; a person is told after | Dependency patches that pass the 7-day rule and every check |
 | 4 | Fully automatic, including deploy | Only changes whose worst case is already capped (section 3) |
@@ -53,25 +53,36 @@ the security rules, and anything that adds a dependency. Those always get a pers
 
 ## 3. Limit the worst case
 
-For each thing that could go wrong, there's a hard limit that holds even if every agent,
-every check, and every person fails at the same time.
+For each thing that could go wrong, there should be a hard limit that holds even if every
+agent, every check, and every person fails at the same time.
+
+Two kinds of protection appear below, and only one of them is a hard limit:
+
+- A **cap** bounds the damage whatever else fails: a spend limit, a prepaid balance, a limit
+  on texts per hour. Only a cap counts toward rung 4.
+- A **safeguard** makes the bad thing less likely or shorter: the safety check, the CI gate,
+  revoking a key. If it misses, nothing bounds the damage. A message that passes the safety
+  check and is still harmful reaches every subscriber once, and the automatic pause never
+  sees it.
 
 | What could go wrong | Worst case today | The hard limit |
 |---|---|---|
 | A bug or loop calls Claude nonstop | Charges until someone notices | **Anthropic workspace spend limit** (hard cap, #54), plus per-run budgets on each agent ($5 / $3) |
 | A bug texts every subscriber over and over (#40) | Twilio charges per segment, with no ceiling | **Twilio: auto-recharge off, small prepaid balance**, usage alerts (#54); in-app caps on texts per hour and per day (#56) |
-| A bad or tricked message reaches riders | Scam link in a text or a public Telegram post | The safety check, plus **automatic pause** when anything looks off |
-| A leaked key | Someone else spends on our accounts | Separate keys per place, spend limits, revoke in a minute |
-| A bad merge goes live | Auto-deploys to Render | Branch protection, CI gate, and the kill switch |
-| An agent misbehaves | Opens bad pull requests or issues | Its GitHub token only covers this repo and can't merge; its per-run budget |
+| A bad or tricked message reaches riders | Scam link in a text or a public Telegram post | **No cap yet.** Safeguards: the safety check, and an automatic pause after several blocked messages in a row. One bad message that passes the check goes to everyone once |
+| A leaked key | Someone else spends on our accounts | Cap: the spend limits. Safeguards: separate keys per place, revoke in a minute |
+| A bad merge goes live | Auto-deploys to Render | **No cap.** Safeguards: no direct pushes to `main`, the CI gate, a review before every merge, and the kill switch |
+| An agent misbehaves | Opens bad pull requests or issues | Caps: its per-run budget, and no GitHub tool that merges, approves, deletes or changes settings (the gate pins the list; see [agents.md](agents.md#permissions)). Its token alone would be able to merge |
 
 ### The kill switch
 
 Like the hosting companies that used to just turn a hacked site off: **when in doubt, stop.**
 
-- **In the app:** a `PAUSED` setting stops all sending, and the app also **pauses itself**
-  when it hits a limit (too many texts or Claude calls in an hour, too many safety blocks in a
-  row) and sends an alert to a private Telegram channel. Turning it back on is a human decision. (#56)
+- **In the app (shipped, #56):** a `PAUSED` setting stops all sending, and the app also
+  **pauses itself** when it hits a limit (too many texts or Claude calls in an hour, too many
+  safety blocks in a row) and sends an alert to a private Telegram chat. Turning it back on is
+  a human decision. How to use it: README, "Pausing and resuming". Until the state file is on
+  a persistent disk, a new deploy forgets a pause, so **Suspend** on Render is the sure way.
 - **A guardian:** a watchdog agent or script that can only **stop** things (pause the
   watcher, pause the agents' schedules, alert people) and never start, deploy, or change code. (#57)
   Stop-only powers mean that if the guardian itself is wrong, the worst it can do is a
