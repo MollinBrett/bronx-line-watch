@@ -68,7 +68,7 @@ export function parseSubscribers(raw: string | undefined): Subscriber[] {
  * A rider who picked stations hears about those stations (their line list is not consulted:
  * the stations already say which lines they ride). Otherwise it's their lines, or everything.
  */
-export function wantsAlert(sub: Subscriber, alert: Pick<Alert, "routes" | "stops">): boolean {
+export function wantsAlert(sub: Subscriber, alert: Pick<Alert, "routes" | "stops" | "type">): boolean {
   if (sub.stations?.length) return alertReachesStations(alert, sub.stations);
   if (!sub.lines) return true;
   return alert.routes.some((r) => sub.lines!.includes(r));

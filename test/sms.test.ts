@@ -64,13 +64,13 @@ describe("wantsAlert", () => {
   const dRider = { ...all, lines: ["D"] };
 
   it("sends everything to subscribers who didn't pick lines", () => {
-    expect(wantsAlert(all, { routes: ["6"], stops: [] })).toBe(true);
+    expect(wantsAlert(all, { routes: ["6"], stops: [], type: "Delays" })).toBe(true);
   });
 
   it("sends only alerts on a subscriber's lines", () => {
-    expect(wantsAlert(dRider, { routes: ["6"], stops: [] })).toBe(false);
-    expect(wantsAlert(dRider, { routes: ["B", "D"], stops: [] })).toBe(true);
-    expect(wantsAlert(dRider, { routes: [], stops: [] })).toBe(false);
+    expect(wantsAlert(dRider, { routes: ["6"], stops: [], type: "Delays" })).toBe(false);
+    expect(wantsAlert(dRider, { routes: ["B", "D"], stops: [], type: "Delays" })).toBe(true);
+    expect(wantsAlert(dRider, { routes: [], stops: [], type: "Delays" })).toBe(false);
   });
 });
 

@@ -45,8 +45,18 @@ export const matchingCases: MatchingCase[] = [
   {
     alertId: "lmm:planned_work:35952",
     summary: "No overnight [5] between Dyre Av and E 180 St",
-    reaches: ["503" /* Gun Hill Rd (5) */, "213" /* E 180 St */],
-    misses: ["208" /* Gun Hill Rd (2 5): same name, other branch */, "214" /* West Farms Sq */],
+    // A suspension reaches every station on the line, not only the stretch it lists: 208 and
+    // 214 are [2][5] stations outside it, and their riders have fewer [5] trains too.
+    reaches: ["503" /* Gun Hill Rd (5) */, "213" /* E 180 St */, "208" /* Gun Hill Rd (2 5) */, "214" /* West Farms Sq */],
+    misses: ["401" /* Woodlawn (4) */, "608" /* Parkchester (6) */],
+  },
+  {
+    alertId: "lmm:planned_work:35982",
+    summary: "No [5] between E 180 St, Bronx and Bowling Green, Manhattan",
+    // The feed lists the closed stretch only. Dyre Av branch riders (503, 505) and riders north
+    // of E 180 St (204) are not on that list, and they have lost their [5] to Manhattan.
+    reaches: ["213" /* E 180 St */, "503" /* Gun Hill Rd (5) */, "505" /* Morris Park */, "204" /* Nereid Av (2 5) */],
+    misses: ["401" /* Woodlawn (4) */, "608" /* Parkchester (6) */, "D05" /* Fordham Rd (B D) */],
   },
   {
     alertId: "lmm:planned_work:35951",

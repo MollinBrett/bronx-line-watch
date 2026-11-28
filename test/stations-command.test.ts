@@ -92,6 +92,14 @@ describe("answerStationsCommand (#49)", () => {
     expect(r.reply).toContain("Fordham Rd (4), Fordham Rd (B D)");
   });
 
+  it("answers a command with thousands of names at once, without looking each one up", () => {
+    const started = performance.now();
+    const result = answerStationsCommand({ lang: "en", action: "set", names: Array.from({ length: 100_000 }, () => "Fordham Rd 4") }, undefined);
+    expect(result.stations).toBeUndefined();
+    expect(result.reply).toContain(String(MAX_STATIONS));
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it(`saves nothing past ${MAX_STATIONS} stations, and counts a repeated station once`, () => {
     const six = "STATIONS Woodlawn, Mosholu Pkwy, Kingsbridge Rd 4, Fordham Rd 4, 183 St, Burnside Av";
     expect(answer(six).stations).toBeUndefined();

@@ -33,7 +33,11 @@ const FeedSchema = z.object({
       id: z.string(),
       alert: z.object({
         active_period: z.array(z.object({ start: z.number(), end: z.number().optional() })).optional(),
-        informed_entity: z.array(z.object({ route_id: z.string().optional(), stop_id: z.string().optional() })).optional(),
+        // A stop_id that isn't text (null, a number) is treated as missing. One odd field must
+        // not make the whole feed unreadable.
+        informed_entity: z
+          .array(z.object({ route_id: z.string().optional(), stop_id: z.string().optional().catch(undefined) }))
+          .optional(),
         header_text: Translations,
         description_text: Translations,
         "transit_realtime.mercury_alert": z
@@ -75,7 +79,7 @@ export function parseFeed(raw: unknown): Alert[] {
     ];
     const stops = [
       ...new Set((alert.informed_entity ?? []).flatMap((e) => (e.stop_id ? [parentStopId(e.stop_id)] : []))),
-    ];
+    ].filter(Boolean); // a blank stop_id names no stop
     return {
       id,
       routes,

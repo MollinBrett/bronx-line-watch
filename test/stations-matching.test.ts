@@ -13,8 +13,23 @@ describe("wantsAlert with stations (#49)", () => {
     expect(wantsAlert(fordham4, makeAlert({ routes: ["4"], stops: ["406", "407"] }))).toBe(true);
   });
 
-  it("doesn't send an alert that is only at other stations", () => {
-    expect(wantsAlert(fordham4, makeAlert({ routes: ["4"], stops: ["414", "626"] }))).toBe(false);
+  it("doesn't send a skipped stop or platform change that is only at other stations", () => {
+    for (const type of ["Planned - Stops Skipped", "Stops Skipped", "Boarding Change", "Station Notice", "Planned - Reroute"]) {
+      expect(wantsAlert(fordham4, makeAlert({ type, routes: ["4"], stops: ["414", "626"] })), type).toBe(false);
+    }
+  });
+
+  it("sends a suspension or delay on their line even when the stops it lists aren't theirs", () => {
+    for (const type of ["Suspended", "Planned - Part Suspended", "Delays"]) {
+      expect(wantsAlert(fordham4, makeAlert({ type, routes: ["4"], stops: ["414", "626"] })), type).toBe(true);
+      expect(wantsAlert(fordham4, makeAlert({ type, routes: ["6"], stops: ["621"] })), type).toBe(false); // not their line
+    }
+  });
+
+  it("when in doubt, sends: an unfamiliar kind of alert or stop ID on their line", () => {
+    expect(wantsAlert(fordham4, makeAlert({ type: "Something New", routes: ["4"], stops: ["626"] }))).toBe(true);
+    expect(wantsAlert(fordham4, makeAlert({ type: "Stops Skipped", routes: ["4"], stops: ["401 N"] }))).toBe(true);
+    expect(wantsAlert(fordham4, makeAlert({ type: "Stops Skipped", routes: ["6"], stops: ["401 N"] }))).toBe(false);
   });
 
   it("sends a line-wide alert (no stops) on a line that serves their station", () => {
@@ -59,6 +74,16 @@ describe("matching eval set: real alerts, hand-labeled (evals/matching-cases.ts)
       for (const stop of c.misses) expect(alertReachesStations(alert!, [stop]), `should not reach ${stop}`).toBe(false);
     });
   }
+});
+
+describe("findStation with hostile input", () => {
+  it("answers 'unknown' to a very long name without trying to match it", () => {
+    const started = performance.now();
+    expect(findStation("Fordham Rd " + "x".repeat(1_000_000))).toEqual({ kind: "unknown" });
+    expect(findStation("a ".repeat(500_000))).toEqual({ kind: "unknown" });
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(findStation("Fordham Rd 4").kind).toBe("found"); // ordinary names still work
+  });
 });
 
 describe("parseSubscribers with stations (#49)", () => {

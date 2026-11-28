@@ -67,14 +67,37 @@ export function choicesForStops(stopIds: readonly string[]): StationChoice[] {
 }
 
 /**
- * Should a rider who picked these stations get this alert?
- * - The alert names stops: yes if one of them is theirs.
- * - The alert names no stops (line-wide): yes if one of their stations is on an affected line.
+ * Kinds of alert that are about the stations they list and nowhere else: a skipped stop or a
+ * platform change two stations away is not this rider's news. The feed's "Planned - " prefix
+ * is dropped before looking a type up here.
  */
-export function alertReachesStations(alert: Pick<Alert, "routes" | "stops">, stopIds: readonly string[]): boolean {
+const STATION_ONLY_TYPES = new Set([
+  "Stops Skipped", "Boarding Change", "Station Notice", "Express to Local", "Local to Express", "Extra Transfer", "Reroute",
+]);
+
+/** A stop ID in the shape every MTA subway station has: three letters or digits. */
+const STOP_ID = /^[A-Z0-9]{3}$/;
+
+/**
+ * Should a rider who picked these stations get this alert?
+ * - The alert names one of their stations: yes.
+ * - It names no stops (line-wide): yes if one of their stations is on an affected line.
+ * - It names only other stations: no, if it is a station-only kind of alert (a skipped stop,
+ *   a platform change). Otherwise it is treated as line-wide. A suspension or a delay lists
+ *   the stretch where the trouble is, and riders up and down the line are still affected:
+ *   "No [5] between E 180 St and Bowling Green" matters at Dyre Av. Missing that is worse than
+ *   one extra text, so a kind of alert this list has never seen is line-wide too, and so is
+ *   an alert with a stop ID this code doesn't recognise.
+ */
+export function alertReachesStations(alert: Pick<Alert, "routes" | "stops" | "type">, stopIds: readonly string[]): boolean {
   // Work with whole stations: one stop ID of a complex stands for all of its platforms.
   const mine = choicesForStops(stopIds);
-  if (alert.stops.length > 0) return mine.some((c) => c.stopIds.some((id) => alert.stops.includes(id)));
+  if (mine.some((c) => c.stopIds.some((id) => alert.stops.includes(id)))) return true;
+  const stationOnly =
+    alert.stops.length > 0 &&
+    alert.stops.every((id) => STOP_ID.test(id)) &&
+    STATION_ONLY_TYPES.has(alert.type.replace(/^Planned - /, ""));
+  if (stationOnly) return false;
   const affected = new Set(alert.routes.map(baseRoute));
   return mine.some((c) => c.routes.some((r) => affected.has(r)));
 }
@@ -114,6 +137,9 @@ function editDistance(a: string, b: string): number {
   return prev[b.length]!;
 }
 
+/** Longest text findStation() will try to match. The longest real name is under 40 characters. */
+export const MAX_TYPED_NAME = 80;
+
 export type StationLookup =
   | { kind: "found"; station: StationChoice }
   | { kind: "ambiguous"; options: StationChoice[] }
@@ -125,6 +151,8 @@ export type StationLookup =
  * "Fordham Rd D") picks between stations that share a name.
  */
 export function findStation(typed: string): StationLookup {
+  // No station name is anywhere near this long, and matching time grows with the input.
+  if (typed.length > MAX_TYPED_NAME) return { kind: "unknown" };
   const want = tokens(typed);
   if (want.length === 0) return { kind: "unknown" };
 

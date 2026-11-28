@@ -61,6 +61,9 @@ const COPY = {
   },
 } as const;
 
+/** Names looked up in one command. Well above MAX_STATIONS, so repeats and typos still get a helpful answer. */
+const MAX_NAMES_READ = 20;
+
 /** How many same-named options to spell out before the reply gets too long for a text. */
 const MAX_OPTIONS_SHOWN = 4;
 
@@ -77,6 +80,8 @@ export function answerStationsCommand(cmd: StationsCommand, current: readonly st
   }
   if (cmd.action === "clear") return { reply: copy.cleared, stations: null };
 
+  // More names than anyone may save can't be a real list: answer without looking each one up.
+  if (cmd.names.length > MAX_NAMES_READ) return { reply: copy.tooMany };
   const picked: StationChoice[] = [];
   for (const [i, name] of cmd.names.entries()) {
     const found = findStation(name);

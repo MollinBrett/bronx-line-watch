@@ -49,6 +49,21 @@ describe("parseFeed", () => {
     expect(parentStopId("S18")).toBe("S18"); // a station ID that happens to start with S
   });
 
+  it("ignores a blank stop_id, so a line-wide alert stays line-wide", () => {
+    const [alert] = parseFeed({ entity: [{ id: "x", alert: { informed_entity: [{ route_id: "6", stop_id: " " }, { route_id: "6", stop_id: "" }] } }] });
+    expect(alert!.stops).toEqual([]);
+  });
+
+  it("reads the rest of the feed when one stop_id is not text", () => {
+    const alerts = parseFeed({
+      entity: [
+        { id: "x", alert: { informed_entity: [{ route_id: "6", stop_id: null }, { route_id: "6", stop_id: 608 }, { route_id: "6", stop_id: "613" }] } },
+        { id: "y", alert: { informed_entity: [{ route_id: "4" }] } },
+      ],
+    });
+    expect(alerts.map((a) => [a.id, a.stops])).toEqual([["x", ["613"]], ["y", []]]);
+  });
+
   it("gives line-wide alerts an empty stop list", () => {
     const [alert] = parseFeed({ entity: [{ id: "x", alert: { informed_entity: [{ route_id: "6" }] } }] });
     expect(alert!.stops).toEqual([]);
