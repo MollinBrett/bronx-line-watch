@@ -9,22 +9,22 @@
     "./agents/maintainer/agent.md": {
       "kind": "agent",
       "id": "agent_01XGScSc27wqZa8apundnm2h",
-      "version": "7",
-      "hash": "cb30d91fadda2269e9bda197219e6452",
-      "remote_hash": "c6b8bf9fcdaf6b9008df56f80f8d0c80"
+      "version": "8",
+      "hash": "2cf460537ba4b1d6148e5d7a984f38c3",
+      "remote_hash": "1d33902d8258021c8277969ab8ec785a"
     },
     "./agents/security-guard/agent.md": {
       "kind": "agent",
       "id": "agent_016SrzsFm382tanVL7E2Cqur",
-      "version": "6",
-      "hash": "111b32ec75ea6dbc5a8319ef95ebae0d",
-      "remote_hash": "f2ddd0450c345883d93cc5fc3c41dc92"
+      "version": "8",
+      "hash": "191c67d8f79fed9d24dd00eff35fc57a",
+      "remote_hash": "6e3a5f15b346d4d9e384459ed6e531eb"
     },
     "./environments/agent-sandbox.yaml": {
       "kind": "environment",
       "id": "env_01FbysE3xExCuazhWvpdM29P",
-      "hash": "45d88f56f6b6a6ea11e96aaad212f1e5",
-      "remote_hash": "acb4189fb4992633d50cd8321084f166"
+      "hash": "d0357f1fd86365931500d6b6922d4c47",
+      "remote_hash": "affeca181cc30882b977bdd31811ce85"
     },
     "./vaults/github.yaml": {
       "kind": "vault",
