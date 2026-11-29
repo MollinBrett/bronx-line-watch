@@ -7,6 +7,7 @@
 // Changing an allowlist in this file is itself a security change: say why in
 // the pull request (SECURITY.md 3.5).
 
+import { createHash } from "node:crypto";
 import { readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -300,6 +301,90 @@ const NEVER_AGENT_TOOLS = [
   "create_repository_ruleset", "custom_properties_write", "actions_run_trigger",
   "assign_copilot_to_issue", "assign_copilot_to_issue_with_intent", "create_pull_request_with_copilot",
 ];
+// The files that tell an agent what to do, pinned by content: each agent's definition (tools
+// and instructions), and the script that schedules the agents (which agent runs, how often, at
+// what budget, and the message that starts each run). Checking that a few key sentences are
+// present is not enough: "Never approve" can stay in the file with "Exception: ..." added under
+// it. A change to any of these files must change its line here too, so it shows up as a change
+// to the gate, which a person has to explain in the pull request (SECURITY.md section 3).
+// To update one after an intended change: the failure message prints the new value.
+const PINNED_AGENT_FILES = {
+  "agents/maintainer/agent.md": "4e386a17655597a19a8933066b58ee2b3394b97f23073fe07f97aa451957c594",
+  "agents/security-guard/agent.md": "e9e1b71c3571cee62bcfadc5afc67700b04304f082fe9ced25920e34a9ef97a0",
+  "scripts/schedule-agents.ts": "ac781a7a5f077a47f54509ae318394d78029b6ed3473ac448f8ea42a0daadfe9",
+};
+// The lines of a YAML text that carry settings: not blank, not a comment. Only a space and a
+// tab count as whitespace, as in YAML itself. JavaScript's trim() also strips a non-breaking
+// space, so a line starting with one and a "#" would be skipped here as a comment while YAML
+// reads it as a setting.
+const yamlLines = (text) =>
+  text
+    .split("\n")
+    .map((l, i) => ({ text: l.replace(/[ \t]+$/, ""), at: i + 1 }))
+    .filter(({ text }) => !/^[ \t]*(#|$)/.test(text));
+const sha256 = (f) => createHash("sha256").update(readFileSync(path.join(root, f))).digest("hex");
+for (const [f, want] of Object.entries(PINNED_AGENT_FILES)) {
+  if (!tracked.includes(f)) fail("agents", `${f} is pinned in PINNED_AGENT_FILES but is not in the repo`);
+  else if (sha256(f) !== want) {
+    fail("agents", `${f} changed. If that is intended, set its line in PINNED_AGENT_FILES (scripts/security-check.mjs) to ${sha256(f)} in the same pull request, and say why in the description`);
+  }
+}
+// The commands in package.json, pinned the same way. `npm run schedule-agents` is how the
+// schedule script is run, so its command line decides which script that really is, and what is
+// loaded or set before it starts. The agents are also told to run `npm run security` and
+// `npm test`. Dependencies are not part of this pin: section 1 covers them.
+const PINNED_PACKAGE_SCRIPTS = "b082e5b5e492158dd290f4edfd6fcb3c0b8d92483195f1d626d0eb2eebdd9cda";
+const scriptsHash = createHash("sha256").update(JSON.stringify(JSON.parse(read("package.json")).scripts ?? null)).digest("hex");
+if (scriptsHash !== PINNED_PACKAGE_SCRIPTS) {
+  fail("agents", `the "scripts" in package.json changed. If that is intended, set PINNED_PACKAGE_SCRIPTS (scripts/security-check.mjs) to ${scriptsHash} in the same pull request, and say why in the description`);
+}
+// claude-lock.json says which agent, sandbox and vault on Anthropic's side each file stands
+// for. A different id there would schedule some other agent under the same name, whatever the
+// pinned file says. These ids never change when an agent is updated; only its version does.
+const LOCK_IDS = {
+  "./agents/maintainer/agent.md": "agent_01XGScSc27wqZa8apundnm2h",
+  "./agents/security-guard/agent.md": "agent_016SrzsFm382tanVL7E2Cqur",
+  "./environments/agent-sandbox.yaml": "env_01FbysE3xExCuazhWvpdM29P",
+  "./vaults/github.yaml": "vlt_011CgcimFrw9inDgsF8m7YXg"
+};
+{
+  let resources = null;
+  try {
+    resources = JSON.parse(read("claude-lock.json")).resources;
+  } catch {
+    // reported below
+  }
+  if (!resources || typeof resources !== "object") fail("agents", "claude-lock.json must list the resources in LOCK_IDS");
+  else {
+    for (const [file, id] of Object.entries(LOCK_IDS)) {
+      if (resources[file]?.id !== id) fail("agents", `claude-lock.json: the id for ${file} is not the one in LOCK_IDS (scripts/security-check.mjs)`);
+    }
+    for (const file of Object.keys(resources)) {
+      if (!Object.hasOwn(LOCK_IDS, file)) fail("agents", `claude-lock.json lists a resource that is not in LOCK_IDS (scripts/security-check.mjs)`);
+    }
+  }
+}
+for (const f of tracked) {
+  if (f !== "claude-lock.json" && /claude-lock[^/]*$/i.test(f)) fail("agents", `${f}: the only lockfile allowed is claude-lock.json`);
+}
+// An agent definition anywhere else has no rules written for it. That covers a new folder under
+// agents/, a file named like one, and any other file that sets up an agent's tools. Every agent
+// that can do anything names a toolset or an MCP server, so those words are the test: the
+// shape of the file around them (frontmatter or not, YAML or JSON, any extension) doesn't matter.
+const AGENT_WORDS = /agent_toolset_|mcp_toolset|\bmcp_servers\b/; // not "allow_mcp_servers", a sandbox setting
+const MAY_MENTION_AGENT_WORDS = ["scripts/security-check.mjs", "test/security-check.test.ts"];
+for (const f of tracked) {
+  if (Object.hasOwn(PINNED_AGENT_FILES, f)) continue;
+  const namesTools = textFiles.includes(f) && !MAY_MENTION_AGENT_WORDS.includes(f) && AGENT_WORDS.test(read(f));
+  if (f.startsWith("agents/") || /(^|\/)agent\.md$/i.test(f) || namesTools) {
+    fail("agents", `${f} is an agent definition the gate has no rules for; a new agent must be added to PINNED_AGENT_FILES and GITHUB_TOOL_ALLOWLIST`);
+  }
+}
+// Every agent file the schedule script names must be one of the pinned ones.
+for (const m of read("scripts/schedule-agents.ts").matchAll(/agentFile:\s*["'`]([^"'`]*)["'`]/g)) {
+  const f = m[1].replace(/^\.\//, "");
+  if (!Object.hasOwn(GITHUB_TOOL_ALLOWLIST, f)) fail("agents", `scripts/schedule-agents.ts schedules an agent file that is not in GITHUB_TOOL_ALLOWLIST`);
+}
 for (const [f, tools] of Object.entries(GITHUB_TOOL_ALLOWLIST)) {
   for (const t of tools) if (NEVER_AGENT_TOOLS.includes(t)) fail("agents", `GITHUB_TOOL_ALLOWLIST gives ${f} the tool ${t}, which no agent may have`);
 }
@@ -355,7 +440,7 @@ for (const f of tracked.filter((f) => /^agents\/[^/]+\/agent\.md$/.test(f))) {
     const tool = /^      - \{name: ([a-z0-9_]+), enabled: true, permission_policy: \{type: auto\}\}$/;
     // Failures name the line number only. The line's text is whatever someone put in the file,
     // and this output lands in CI logs.
-    const lines = front.split("\n").map((l, i) => ({ text: l.trimEnd(), at: i + 1 })).filter(({ text }) => text.trim() && !text.trim().startsWith("#"));
+    const lines = yamlLines(front);
     lines.forEach(({ text, at }, n) => {
       if (n < shape.length) {
         const want = shape[n];
@@ -372,12 +457,39 @@ for (const f of tracked.filter((f) => /^agents\/[^/]+\/agent\.md$/.test(f))) {
 // Every host the agents' sandbox may reach. The last two are public, read-only MTA data: the
 // MTA's static schedule files (that one S3 bucket, not all of S3) and New York State open data.
 const SANDBOX_HOSTS = ["github.com", "api.github.com", "api-endpoint.mta.info", "rrgtfsfeeds.s3.amazonaws.com", "data.ny.gov"];
-for (const f of tracked.filter((f) => /^environments\/.+\.ya?ml$/.test(f))) {
-  const s = read(f);
-  if (!/type:\s*limited/.test(s) || /unrestricted/.test(s)) fail("agents", `${f}: agent networking must stay "limited"`);
-  const hosts = [...s.matchAll(/^\s*-\s*([a-z0-9.-]+)\s*$/gm)].map((m) => m[1]);
-  for (const h of hosts) {
-    if (!SANDBOX_HOSTS.includes(h)) fail("agents", `${f}: allowed host ${h} is not approved`);
+// The sandbox file, whole. Like an agent's frontmatter, it is compared line by line against the
+// one shape it may have: looking for host names in a list misses a quoted host, a wildcard, a
+// list written on one line, or a second key that also grants hosts. Anything unexpected fails.
+const SANDBOX_FILE = "environments/agent-sandbox.yaml";
+const SANDBOX_SHAPE = [
+  "name: bronx-line-watch-sandbox",
+  "config:",
+  "  type: cloud",
+  "  networking:",
+  "    type: limited",
+  "    allow_package_managers: true",
+  "    allow_mcp_servers: true",
+  "    allowed_hosts:",
+  ...SANDBOX_HOSTS.map((h) => `      - ${h}`),
+];
+if (!tracked.includes(SANDBOX_FILE)) fail("agents", `${SANDBOX_FILE} must exist`);
+else {
+  const s = read(SANDBOX_FILE);
+  if (/[\r\u0085\u2028\u2029]/.test(s)) fail("agents", `${SANDBOX_FILE} contains a carriage return or Unicode line break, which YAML reads as a new line`);
+  // Failures name the line number only: the line's text is whatever someone put in the file.
+  const lines = yamlLines(s);
+  lines.forEach(({ text, at }, n) => {
+    if (text !== SANDBOX_SHAPE[n]) fail("agents", `${SANDBOX_FILE}: line ${at} is not the sandbox the gate allows (limited networking, and only the hosts in SANDBOX_HOSTS, written one per line)`);
+  });
+  if (lines.length < SANDBOX_SHAPE.length) fail("agents", `${SANDBOX_FILE} is missing part of the sandbox settings`);
+}
+// One sandbox, in one place. A second environment file, or sandbox settings in some other file,
+// would be a sandbox with no rules.
+for (const f of tracked) {
+  if (f === SANDBOX_FILE) continue;
+  if (f.startsWith("environments/")) fail("agents", `${f}: the only environment file allowed is ${SANDBOX_FILE}`);
+  else if (/\.(ya?ml|json)$/i.test(f) && /\ballowed_hosts\b|\ballow_package_managers\b|\ballow_mcp_servers\b/.test(read(f))) {
+    fail("agents", `${f} contains sandbox networking settings; they belong only in ${SANDBOX_FILE}`);
   }
 }
 
