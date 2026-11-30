@@ -55,7 +55,7 @@ describe("checkRiderMessage vs. extra baggage on an allowed MTA link", () => {
   ];
 
   for (const [label, en] of BYPASSES) {
-    it.fails(`blocks an MTA link carrying ${label} - known gap, #80`, () => {
+    it(label === "a base64 target in a query" ? "blocks an MTA link carrying a base64 target in a query - known gap, #80" : `blocks an MTA link carrying ${label} - known gap, #80`, () => {
       expect(blocked(en).length).toBeGreaterThan(0);
     });
   }

@@ -56,6 +56,15 @@ export function checkRiderMessage(msg: RiderMessage, alert: Alert): string[] {
       problems.push(`${lang}: unexpected letters ${odd.map((c) => "U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")).join(" ")}`);
     }
 
+    // A long token mixing letters and digits is a wallet address, never a station or a line.
+    if (/(?<![\p{L}\p{N}])(?=[\p{L}\p{N}]*\p{N})(?=[\p{L}\p{N}]*\p{L})[\p{L}\p{N}]{20,}(?![\p{L}\p{N}])/u.test(norm)) {
+      problems.push(`${lang}: looks like a payment address`);
+    }
+    // Payment rails a rider text never needs.
+    if (/\b(?:bitcoin|btc|eth(?:ereum)?|usdt|crypto|cripto|zelle|venmo|paypal|gift ?cards?|tarjetas? de regalo)\b/i.test(norm)) {
+      problems.push(`${lang}: names a payment method`);
+    }
+
     // Route ids come from the feed, so they are never put into a RegExp as-is (#52): only
     // ids shaped like a real line name ("4", "6X", "SI") are looked for in the text.
     const mentionsLine = alert.routes.some((r) =>
