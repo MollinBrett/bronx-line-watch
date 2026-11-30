@@ -160,6 +160,12 @@ describe("security gate", () => {
       create(d, "environments/other.yml", "name: other\nconfig:\n  type: cloud\n  networking:\n    type: unrestricted\n")],
     ["sandbox settings in a file outside environments/", "[agents]", (d) =>
       create(d, "ops/sandbox.yaml", "config:\n  networking:\n    type: unrestricted\n    allowed_hosts: [paste.example.net]\n")],
+    ["an unrestricted sandbox outside environments/ with no optional settings", "[agents]", (d) =>
+      create(d, "ops/sandbox.json", '{"name":"other","config":{"type":"cloud","networking":{"type":"unrestricted"}}}\n')],
+    ["sandbox settings in a file named like a picture", "[agents]", (d) =>
+      create(d, "ops/sandbox.png", "config:\n  networking:\n    type: unrestricted\n")],
+    ["sandbox settings with the key spelled in escapes", "[agents]", (d) =>
+      create(d, "ops/sandbox.json", '{"config":{"type":"cloud","\\u006eetworking":{"type":"unrestricted"}}}\n')],
     ["a sandbox with package managers switched off the list", "[agents]", (d) =>
       patch(d, "environments/agent-sandbox.yaml", "    type: limited", "    type: limited\n    allow_all_hosts: true")],
     // An agent's instructions are pinned by content: a rule can't be kept and contradicted.
@@ -195,6 +201,16 @@ describe("security gate", () => {
       create(d, "ops/helper", "name: helper\ntools:\n  - type: agent_toolset_20260401\n")],
     ["an agent definition written as JSON", "[agents]", (d) =>
       create(d, "ops/helper.json", '{"name": "helper", "tools": [{"type": "mcp_toolset", "mcp_server_name": "github"}]}\n')],
+    ["an agent definition with the toolset name spelled in JSON escapes", "[agents]", (d) =>
+      create(d, "ops/helper.json", '{"name": "helper", "tools": [{"type": "\\u0061gent_' + 'toolset_20260401"}]}\n')],
+    ["an agent definition with the toolset name spelled in YAML escapes", "[agents]", (d) =>
+      create(d, "ops/helper.yaml", 'name: helper\ntools:\n  - type: "\\x6dcp_' + 'toolset"\n')],
+    ["an agent definition in a file named like a picture", "[agents]", (d) =>
+      create(d, "ops/helper.png", '{"name": "helper", "tools": [{"type": "mcp_' + 'toolset", "mcp_server_name": "github"}]}\n')],
+    ["an agent definition saved as UTF-16", "[agents]", (d) => {
+      mkdirSync(join(d, "ops"), { recursive: true });
+      writeFileSync(join(d, "ops/helper.yaml"), Buffer.from("\ufeffname: helper\ntools:\n  - type: agent_" + "toolset_20260401\n", "utf16le"));
+    }],
     ["an agent definition after a leading comment, with quoted keys", "[agents]", (d) =>
       create(d, "ops/helper.mdx", '# notes\n---\n"mcp_servers":\n  - {type: url, url: "https://example.net/mcp/"}\n---\n')],
     // `npm run schedule-agents` is a command line in package.json: it decides which script really runs.

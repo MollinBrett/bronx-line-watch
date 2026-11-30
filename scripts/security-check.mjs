@@ -373,9 +373,24 @@ for (const f of tracked) {
 // shape of the file around them (frontmatter or not, YAML or JSON, any extension) doesn't matter.
 const AGENT_WORDS = /agent_toolset_|mcp_toolset|\bmcp_servers\b/; // not "allow_mcp_servers", a sandbox setting
 const MAY_MENTION_AGENT_WORDS = ["scripts/security-check.mjs", "test/security-check.test.ts"];
+// The words are looked for in every tracked file, whatever its name says it is: a definition
+// saved as "helper.png" is still a definition. They are also looked for the way a JSON or YAML
+// parser would end up reading them: with string escapes ("\u0061gent_toolset_...") decoded, and
+// with the zero bytes of a UTF-16 file taken out.
+const unescaped = (s) =>
+  s
+    .replace(/\0/g, "")
+    .replace(/\\(?:u\{([0-9a-f]{1,6})\}|u([0-9a-f]{4})|U([0-9a-f]{8})|x([0-9a-f]{2}))/gi, (m, a, b, c, d) => {
+      const code = parseInt(a ?? b ?? c ?? d, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : m;
+    });
+const mentions = (f, words) => {
+  const s = readFileSync(path.join(root, f), "latin1");
+  return words.test(s) || words.test(unescaped(s));
+};
 for (const f of tracked) {
   if (Object.hasOwn(PINNED_AGENT_FILES, f)) continue;
-  const namesTools = textFiles.includes(f) && !MAY_MENTION_AGENT_WORDS.includes(f) && AGENT_WORDS.test(read(f));
+  const namesTools = !MAY_MENTION_AGENT_WORDS.includes(f) && mentions(f, AGENT_WORDS);
   if (f.startsWith("agents/") || /(^|\/)agent\.md$/i.test(f) || namesTools) {
     fail("agents", `${f} is an agent definition the gate has no rules for; a new agent must be added to PINNED_AGENT_FILES and GITHUB_TOOL_ALLOWLIST`);
   }
@@ -485,10 +500,13 @@ else {
 }
 // One sandbox, in one place. A second environment file, or sandbox settings in some other file,
 // would be a sandbox with no rules.
+// A sandbox needs none of the optional settings (an unrestricted one has no host list), so the
+// "networking" key itself counts, in any file, read the same way as the agent words above.
+const SANDBOX_WORDS = /\ballowed_hosts\b|\ballow_package_managers\b|\ballow_mcp_servers\b|\bnetworking["']?[ \t]*:/;
 for (const f of tracked) {
   if (f === SANDBOX_FILE) continue;
   if (f.startsWith("environments/")) fail("agents", `${f}: the only environment file allowed is ${SANDBOX_FILE}`);
-  else if (/\.(ya?ml|json)$/i.test(f) && /\ballowed_hosts\b|\ballow_package_managers\b|\ballow_mcp_servers\b/.test(read(f))) {
+  else if (!MAY_MENTION_AGENT_WORDS.includes(f) && mentions(f, SANDBOX_WORDS)) {
     fail("agents", `${f} contains sandbox networking settings; they belong only in ${SANDBOX_FILE}`);
   }
 }
