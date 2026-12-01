@@ -12,7 +12,7 @@ make the service send something harmful, leak a secret, or give an agent more po
 | **The agents** (maintainer, security guard) | A sandbox with no secrets, and GitHub access through a token in an Anthropic vault | They can open pull requests and issues. They have no tool that merges or approves a pull request or changes a repository setting: their GitHub tools are off except a named list, which the gate pins (section 2). They never change their own permissions without a human approving the change. |
 | **AI coding assistants** (Claude Code, Copilot, …) | Whatever you let them edit | Every dependency, URL, permission, and test change in their diff is one you asked for. |
 | **The supply chain** | npm packages, GitHub Actions | No unreviewed code runs at install time or in CI. Nothing newer than 7 days. |
-| **Anyone who can push to this repo** | Code that deploys to Render on merge | Nothing reaches `main` without a pull request and a passing CI gate, and a person does the merge. No approving review is required: the owner opens every pull request and GitHub does not let anyone approve their own. |
+| **Anyone who can push to this repo** | Code that deploys to Render on merge | Nothing reaches `main` without a pull request and a passing CI gate, and a person does the merge. Only collaborators can open a pull request. No approving review is required: nobody can approve their own pull request, the owner included, and GitHub can't require approval for the agents' pull requests alone. |
 
 ---
 
@@ -94,8 +94,10 @@ The pull request template lists these. Tick the ones that apply.
 
 ## 4. Setup outside the repo
 
+- **Organization `sfsourdoh-agents`:** owns the repository. Membership alone gives nobody write access (base permission Read or none). `sfsourdoh-ai`, the agents' machine account, is a plain member with Write on this repository only, and is never made an owner.
+- **Pull requests: collaborators only.** People without access can't open one. They can still open issues and comment.
 - **Ruleset on `main`:** pull request required, status check `test` required, force pushes blocked, no bypass. Required approvals are 0 only while every deployed agent, and the version each schedule runs, has no merge tool (section 1). Until `ant apply` and `npm run schedule-agents` have both succeeded and been checked, and again before any change that widens an agent's tools, they are 1 ([docs/agents.md](docs/agents.md), step 6).
 - **Allow auto-merge: off.** The agents can push to a pull request's branch. With auto-merge on for that pull request, their commit would reach `main` when CI passes without anyone reading it.
 - **Anthropic workspace `bronx-line-watch`:** a monthly spend limit; separate API keys for Render and for each person; revoke any key that may have leaked.
 - **Render:** secrets only in Environment settings; auto-deploy from `main` only.
-- **Agents' GitHub token:** fine-grained, this repository only, Contents, Pull requests, and Issues (read/write). Nothing else. Expires every 90 days.
+- **Agents' GitHub token:** fine-grained, made by `sfsourdoh-ai` with the organization as resource owner and approved by an organization owner; this repository only; Contents, Pull requests, and Issues (read/write). Nothing else. Expires every 90 days.
