@@ -6,12 +6,18 @@
  *   npm run schedule-agents -- --run maintainer                    # one manual test run now
  *   npm run schedule-agents -- --unpause                           # start the schedules
  *
- * No repo is mounted: the repo is public, so each agent clones it itself at the start of a
- * run. All GitHub writes (branches, PRs, issues) go through the GitHub MCP server,
- * authenticated by the token in the vault - the only place that token lives.
+ * The repo is private, so an agent can't clone it from its sandbox. Each run gets a checkout
+ * mounted instead (scripts/agent-repo.ts), cloned by Anthropic with the clone token. Set
+ * AGENTS_CLONE_TOKEN for the run that first mounts the repo, and again to replace the token;
+ * without it an update leaves the stored token alone. The token is checked first: one that
+ * can write is refused, because bash in the sandbox can reach GitHub with its rights.
+ *
+ * All GitHub writes (branches, PRs, issues) still go through the GitHub MCP server,
+ * authenticated by the other token, which lives only in the vault.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { readFile } from "node:fs/promises";
+import { cloneTokenProblem, mountsRepo, repoMount } from "./agent-repo.js";
 
 const TIMEZONE = "America/New_York";
 
@@ -42,9 +48,9 @@ function idFor(path: string): string {
 }
 const deploymentName = (name: Name) => `bronx-line-watch-${name}`;
 
-async function existing(): Promise<Map<string, string>> {
-  const byName = new Map<string, string>();
-  for await (const d of client.beta.deployments.list()) byName.set(d.name, d.id);
+async function existing(): Promise<Map<string, { id: string; mounted: boolean }>> {
+  const byName = new Map<string, { id: string; mounted: boolean }>();
+  for await (const d of client.beta.deployments.list()) byName.set(d.name, { id: d.id, mounted: mountsRepo(d.resources) });
   return byName;
 }
 
@@ -53,20 +59,34 @@ const current = await existing();
 
 if (args[0] === "--run") {
   const name = args[1] as Name;
-  const id = current.get(deploymentName(name));
+  const id = current.get(deploymentName(name))?.id;
   if (!id) throw new Error(`No deployment for "${args[1]}". Names: ${Object.keys(SCHEDULES).join(", ")}`);
   const run = await client.beta.deployments.run(id);
   console.log(`Started ${name}: https://platform.claude.com/workspaces/default/sessions/${run.session_id}`);
 } else if (args[0] === "--unpause") {
   for (const name of Object.keys(SCHEDULES) as Name[]) {
-    const id = current.get(deploymentName(name));
+    const id = current.get(deploymentName(name))?.id;
     if (id) console.log(`${name}: ${(await client.beta.deployments.unpause(id)).status}`);
   }
 } else {
   const environment_id = idFor("./environments/agent-sandbox.yaml");
   const vault_id = idFor("./vaults/github.yaml");
+  const names = Object.keys(SCHEDULES) as Name[];
 
-  for (const [name, s] of Object.entries(SCHEDULES) as [Name, (typeof SCHEDULES)[Name]][]) {
+  // Settle the clone token before changing anything, so a refusal leaves both schedules as they were.
+  const cloneToken = process.env.AGENTS_CLONE_TOKEN?.trim() || undefined;
+  if (cloneToken) {
+    const problem = await cloneTokenProblem(cloneToken);
+    if (problem) throw new Error(`AGENTS_CLONE_TOKEN can't be used as the clone token: ${problem} (docs/agents.md, step 2).`);
+  } else {
+    const without = names.filter((name) => !current.get(deploymentName(name))?.mounted);
+    if (without.length) {
+      throw new Error(`${without.join(" and ")}: no checkout of the repo is mounted yet, and the repo is private. Set AGENTS_CLONE_TOKEN for this run (docs/agents.md, step 5).`);
+    }
+  }
+
+  for (const name of names) {
+    const s = SCHEDULES[name];
     const body = {
       agent: idFor(s.agentFile),
       environment_id,
@@ -76,11 +96,13 @@ if (args[0] === "--run") {
       initial_events: [
         { type: "user.message" as const, content: [{ type: "text" as const, text: s.kickoff }] },
       ],
+      // Left out when no token was given: an update then keeps the mount and token it already has.
+      ...(cloneToken ? { resources: repoMount(cloneToken) } : {}),
     };
-    const id = current.get(deploymentName(name));
+    const id = current.get(deploymentName(name))?.id;
     if (id) {
       await client.beta.deployments.update(id, body);
-      console.log(`${name}: updated ${id}`);
+      console.log(`${name}: updated ${id} (clone token ${cloneToken ? "replaced" : "unchanged"})`);
     } else {
       const d = await client.beta.deployments.create({ name: deploymentName(name), ...body });
       await client.beta.deployments.pause(d.id);

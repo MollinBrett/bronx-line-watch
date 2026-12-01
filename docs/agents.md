@@ -19,27 +19,44 @@ GitHub -> Settings -> Rules -> Rulesets -> the ruleset for `main`:
 - Require a pull request before merging, with **1 approval** for now (step 6 lowers it to 0)
 - Require status checks to pass: `test`
 - Block force pushes
-- **No bypass list** (otherwise your admin rights flow through to the agents' token)
+- **No bypass list** (anyone on it, and any token of theirs, could push to `main` around the gate)
 
 Also on GitHub -> Settings -> General -> Pull Requests: turn **Allow auto-merge off**. The agents
 can push to a pull request's branch. With auto-merge switched on for that pull request, a commit
 an agent pushes after you looked reaches `main` as soon as `test` passes, with nobody reading it.
 
-The agents' PRs are opened with your token, so they show up as authored by you, and GitHub won't
-let you approve your own pull requests. That is why the ruleset ends up at 0 approvals. What keeps
+The agents act as `sfsourdoh-ai`, a machine account that belongs to the `sfsourdoh-agents`
+organization and has Write on this repository only, so their pull requests show up as opened by it.
+Your own pull requests are still opened by you, and GitHub won't let you approve your own. That is
+why the ruleset ends up at 0 approvals. What keeps
 an agent from merging is not this ruleset: with 0 approvals the agents' token could merge any pull
 request whose CI is green. It is that the agents have no merge tool (see [Permissions](#permissions)).
 So the order matters: approvals stay at 1 until the deployed agents and their schedules are known
 to have no merge tool (step 6). An agent deployed before the tool list existed can still merge.
 The ruleset still does two jobs: it refuses a direct push to `main`, and it makes `test` pass first.
-(Later you can give the agents their own GitHub account instead.)
 
-### 2. Create a GitHub token for the agents
-GitHub -> Settings -> Developer settings -> Fine-grained tokens -> new token:
+The repository is private, and GitHub enforces a ruleset on a private repository only while the
+organization is on GitHub Team or above. If the plan ever drops to Free, the ruleset stops being
+enforced with no error, and the site served from `docs/` is unpublished. After any billing change,
+open the ruleset and check that it is still enforced.
+
+### 2. Create the agents' two GitHub tokens
+Sign in to GitHub as the machine account `sfsourdoh-ai`. Settings -> Developer settings ->
+Fine-grained tokens -> new token, twice. For both:
+- Resource owner: **`sfsourdoh-agents`**, not the account itself
 - Repository access: **only** `bronx-line-watch`
+- Expiration: 90 days (put a reminder on your calendar).
+
+**The write token**, for the vault (step 4):
 - Permissions: Contents (read/write), Pull requests (read/write), Issues (read/write). Nothing else - no Workflows, no Administration.
 - This token is able to merge a pull request (Contents write is all GitHub asks for). The agents can't use it that way because they have no merge tool, and they never see the token itself (step 4).
-- Expiration: 90 days (put a reminder on your calendar).
+
+**The clone token**, for the schedules (step 5):
+- Permissions: Contents (**read-only**). Nothing else.
+- Anthropic uses it to put a checkout of the repo into each run. The agents never see this token either, but git commands and GitHub API calls they make from `bash` go out with its rights, and `bash` is always allowed. So it must not be able to write: with the write token here, an agent could push or merge from `bash`, past the tool list. `npm run schedule-agents` checks the token and refuses one that can write.
+
+While the organization requires approval for fine-grained tokens (the default), each one waits
+until an owner approves it: organization Settings -> Personal access tokens -> Pending requests.
 
 ### 3. Create the agents, sandbox, and vault
 Already done (IDs are in `claude-lock.json`). To change an agent later, edit its file and run,
@@ -66,15 +83,26 @@ Commit the updated `claude-lock.json` in a pull request.
 ### 4. Put the GitHub token in the vault (Console, no terminal)
 The agents reach GitHub only through GitHub's MCP server, using the token from step 2. Anthropic
 stores it and adds it to requests outside the sandbox, so the agents can use it but never read it.
-The repo itself is public, so each agent clones it at the start of a run without a token.
+The repo is private, so the agents don't clone it: each run starts with a checkout already
+mounted at `/workspace/bronx-line-watch`, which Anthropic makes with the clone token (step 5).
 
 In the Claude Console (bronx-line-watch workspace) -> **Managed Agents -> Vaults ->
 bronx-line-watch-github -> Add credential**:
 - Type: **MCP server**, static bearer token
 - MCP server URL: `https://api.githubcopilot.com/mcp/` (exactly, with the trailing slash)
-- Token: the fine-grained GitHub token
+- Token: the **write token** from step 2
 
 ### 5. Create the schedules (paused), test, then start them
+The first time, and whenever you replace the clone token, the command needs it. Add one line to
+`.env` (git ignores that file), run the command, then delete the line:
+
+```
+AGENTS_CLONE_TOKEN=<the clone token from step 2>
+```
+
+Anthropic keeps the token with each schedule and never shows it again. Run without that line, the
+command leaves the stored token in place.
+
 From the repo root, logged in with `ant` (or with `ANTHROPIC_API_KEY` for this workspace):
 
 ```bash
@@ -110,8 +138,8 @@ widens an agent's GitHub tools, and lower it again only after re-applying and re
 - Their work shows up as PRs from `maintainer/*` and `security/*` branches and issues labeled `security`.
 
 ## Permissions
-- **Shell commands (`bash`) are always allowed.** The sandbox holds no secrets (the GitHub token
-  lives in the vault and is added outside the sandbox) and its network only reaches npm, GitHub,
+- **Shell commands (`bash`) are always allowed.** The sandbox holds no secrets (the write token
+  lives in the vault, the clone token with the schedule, and both are added outside the sandbox) and its network only reaches npm, GitHub,
   the MTA feed, and two public read-only MTA data sources (the MTA's static schedule files at
   `rrgtfsfeeds.s3.amazonaws.com` and `data.ny.gov`). Under `auto`, the server refused `npm ci`, so the maintainer couldn't run tests.
 - **GitHub tools are off unless named.** Each agent file switches GitHub's toolset off
@@ -124,6 +152,9 @@ widens an agent's GitHub tools, and lower it again only after re-applying and re
   and CI fails if an agent file strays from it. Tool names are GitHub's, from the
   [github-mcp-server README](https://github.com/github/github-mcp-server#tools); a name GitHub
   renames stops working silently, so if an agent suddenly can't open pull requests, check there first.
+- **`bash` can reach GitHub, read-only.** Git commands and GitHub API calls made from the sandbox
+  for this repository go out with the clone token's rights. That token can read the code and
+  nothing else, so `git push` is refused. Never give the schedules a token that can write (step 2).
 - **The tools that stay on are `auto`:** the server runs what it judges safe and blocks what it judges
   high-risk.
 - **What the agents can still do:** push to any branch except `main`, including the branch of a pull

@@ -9,10 +9,10 @@ make the service send something harmful, leak a secret, or give an agent more po
 | --- | --- | --- |
 | **Whoever writes an MTA alert** (or tampers with the feed) | Text that Claude reads | It can't make us send a link, phone number, or instruction that isn't a real service change. `src/safety.ts` is the last check before anything is sent. |
 | **The watcher on Render** | The Anthropic, Twilio, and Telegram keys, plus subscriber phone numbers | It talks only to the MTA feed, Claude, Twilio, and Telegram. No other code path can read or send those secrets. |
-| **The agents** (maintainer, security guard) | A sandbox with no secrets, and GitHub access through a token in an Anthropic vault | They can open pull requests and issues. They have no tool that merges or approves a pull request or changes a repository setting: their GitHub tools are off except a named list, which the gate pins (section 2). They never change their own permissions without a human approving the change. |
+| **The agents** (maintainer, security guard) | A sandbox with no secrets, a read-only checkout of the repo, and GitHub write access through a token in an Anthropic vault | They can open pull requests and issues. They have no tool that merges or approves a pull request or changes a repository setting: their GitHub tools are off except a named list, which the gate pins (section 2). They never change their own permissions without a human approving the change. |
 | **AI coding assistants** (Claude Code, Copilot, …) | Whatever you let them edit | Every dependency, URL, permission, and test change in their diff is one you asked for. |
 | **The supply chain** | npm packages, GitHub Actions | No unreviewed code runs at install time or in CI. Nothing newer than 7 days. |
-| **Anyone who can push to this repo** | Code that deploys to Render on merge | Nothing reaches `main` without a pull request and a passing CI gate, and a person does the merge. No approving review is required: the owner opens every pull request and GitHub does not let anyone approve their own. |
+| **Anyone who can push to this repo** | Code that deploys to Render on merge | Nothing reaches `main` without a pull request and a passing CI gate, and a person does the merge. No approving review is required: nobody can approve their own pull request, the owner included, and GitHub can't require approval for the agents' pull requests alone. |
 
 ---
 
@@ -21,7 +21,8 @@ make the service send something harmful, leak a secret, or give an agent more po
 - **Bare words that look like domains are blocked.** `src/safety.ts` treats any `word.word` as a link, so a message that happens to contain one is dropped rather than sent. That's the right trade for a service that texts strangers.
 - **Phone numbers and "reply with your card number" scams aren't blocked yet** (#23). Claude is told never to add contact details, but `safety.ts` doesn't enforce it.
 - **Agent bash is always allowed inside their sandbox.** The sandbox holds no secrets and reaches only npm, GitHub, the MTA feed, and two public read-only MTA data sources (`rrgtfsfeeds.s3.amazonaws.com`, `data.ny.gov`); the gate pins that list. The GitHub tools they keep stay on the `auto` permission policy (see `docs/agents.md`).
-- **The agents' token could merge; their tools can't.** The token has Contents write, which is enough to merge a green pull request now that `main` needs no approval. What stops the agents is that no merge tool is switched on for them, and the sandbox, where bash runs, never holds the token. That limit lives in `agents/*/agent.md` and takes effect only when the owner runs `ant apply` and `npm run schedule-agents`: a deployed agent older than the repo's file still has whatever it was deployed with.
+- **The agents' write token could merge; their tools can't.** The token has Contents write, which is enough to merge a green pull request now that `main` needs no approval. What stops the agents is that no merge tool is switched on for them, and the sandbox, where bash runs, never holds the token. That limit lives in `agents/*/agent.md` and takes effect only when the owner runs `ant apply` and `npm run schedule-agents`: a deployed agent older than the repo's file still has whatever it was deployed with.
+- **Bash can reach GitHub with the clone token's rights.** The repo is private, so each run gets a checkout that Anthropic makes with a second token, kept outside the sandbox. Git commands and GitHub API calls made from `bash` go out with that token's rights, and `bash` is always allowed. So that token is Contents read-only (section 4): it can fetch the code and nothing else. If the write token were used there, an agent could push or merge from `bash`, and the tool list would stop nothing. `npm run schedule-agents` refuses a clone token that can write, but nothing re-checks it afterwards: never widen that token on GitHub.
 - **The tools the agents keep are not harmless.** They can push to any branch except `main` (the ruleset refuses that), including the branch of someone else's open pull request, and they can edit or close any issue or pull request. So read the whole diff of a pull request before merging it, not only the commits you made. CI alone is no barrier against a hostile pull request, because a pull request can edit the gate and the workflow it is judged by.
 - **`npm audit signatures` needs network access to Sigstore**, so it runs in CI but may fail on a restricted local network.
 
@@ -75,7 +76,7 @@ The pull request template lists these. Tick the ones that apply.
 - [ ] A prompt change comes with `npm run eval` results, before and after, in the pull request.
 - [ ] The safety check only gets **stricter**. Loosening it needs a written reason and a second reviewer.
 
-### 3.4 Agents (`agents/`, `environments/`, `vaults/`, `scripts/schedule-agents.ts`)
+### 3.4 Agents (`agents/`, `environments/`, `vaults/`, `scripts/schedule-agents.ts`, `scripts/agent-repo.ts`)
 - [ ] Nothing widens what an agent can do: no new tools, MCP servers, hosts, or permission policies, and no softened rules in its instructions. A new name in `GITHUB_TOOL_ALLOWLIST` is a new tool: check what it can do in GitHub's own list of tools before saying yes.
 - [ ] After merging, run `ant apply` and `npm run schedule-agents` (see `docs/agents.md`), and commit `claude-lock.json`.
 - [ ] **An agent's pull request that changes any of these files is rejected.** Their instructions forbid it.
@@ -94,8 +95,9 @@ The pull request template lists these. Tick the ones that apply.
 
 ## 4. Setup outside the repo
 
+- **Organization `sfsourdoh-agents`, on GitHub Team:** the repository is private, and GitHub enforces a private repository's ruleset, and serves its site, only on Team or above. On Free both stop with no error, so check the ruleset after any billing change. Membership alone gives nobody write access (base permission Read or none). `sfsourdoh-ai`, the agents' machine account, is a plain member with Write on this repository only.
 - **Ruleset on `main`:** pull request required, status check `test` required, force pushes blocked, no bypass. Required approvals are 0 only while every deployed agent, and the version each schedule runs, has no merge tool (section 1). Until `ant apply` and `npm run schedule-agents` have both succeeded and been checked, and again before any change that widens an agent's tools, they are 1 ([docs/agents.md](docs/agents.md), step 6).
 - **Allow auto-merge: off.** The agents can push to a pull request's branch. With auto-merge on for that pull request, their commit would reach `main` when CI passes without anyone reading it.
 - **Anthropic workspace `bronx-line-watch`:** a monthly spend limit; separate API keys for Render and for each person; revoke any key that may have leaked.
 - **Render:** secrets only in Environment settings; auto-deploy from `main` only.
-- **Agents' GitHub token:** fine-grained, this repository only, Contents, Pull requests, and Issues (read/write). Nothing else. Expires every 90 days.
+- **Agents' GitHub tokens:** two fine-grained tokens made by `sfsourdoh-ai`, with the organization as resource owner, for this repository only, each expiring every 90 days. The *write token* (Contents, Pull requests, and Issues read/write, nothing else) lives only in the Anthropic vault. The *clone token* (Contents read-only, nothing else) is stored with each schedule by `npm run schedule-agents`.
