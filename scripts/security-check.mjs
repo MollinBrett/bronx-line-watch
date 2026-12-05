@@ -274,7 +274,8 @@ if (!testFiles.includes("test/safety.test.ts")) fail("tests", "test/safety.test.
 // --- 7. The agents can't widen their own power -------------------------------------------
 // An agent (or an assistant editing these files) giving itself web access, unreviewed
 // GitHub writes, or open networking is the most important change to catch here.
-// The agents act on GitHub with the owner's token, and main needs no approving review, so
+// The agents' GitHub token, made by the machine account sfsourdoh-ai, can merge a pull
+// request (Contents write is all GitHub asks for), and main needs no approving review, so
 // a merge tool in an agent's hands is a merge. Each agent's GitHub tools are therefore off
 // unless named, and the names must come from the list written here for that agent. None of
 // these merges or approves a pull request, deletes a file, branch or repository, touches
