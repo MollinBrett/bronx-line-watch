@@ -14,7 +14,7 @@ what "good" means, and building agents of your own.** That's increasingly what t
 | **Watcher** | Render (always on) | Checks the MTA's alert feed every minute. When a Bronx line has a new disruption, asks Claude to rewrite it, runs a safety check, and posts it. |
 | **Telegram** | [@bronxlinewatch](https://t.me/bronxlinewatch), [@bronxlinewatch_es](https://t.me/bronxlinewatch_es) | Where alerts go today. |
 | **SMS** | (888) 527-6698 (888-5-BRONX-8) | Turns on once Twilio approves the number. |
-| **Website** | [mollinbrett.github.io/bronx-line-watch](https://mollinbrett.github.io/bronx-line-watch/) | Sign-up page, terms, privacy policy. Served from `docs/`. |
+| **Website** | [sfsourdoh-agents.github.io/bronx-line-watch](https://sfsourdoh-agents.github.io/bronx-line-watch/) | Sign-up page, terms, privacy policy. Served from `docs/`. |
 | **Maintainer agent** | Claude Managed Agents, daily 4:15 AM | Runs the tests, checks the feed, upgrades packages, and implements `agent-ok` issues. Opens pull requests. |
 | **Security guard agent** | Claude Managed Agents, daily 5:45 AM | Looks for leaked secrets, vulnerable packages, and prompt-injection holes. Files `security` issues. |
 
@@ -34,7 +34,7 @@ You'll need Node 22+, git, and an Anthropic API key. Brett invited you to the
 key there (Settings → API Keys). That workspace has a spend limit, so experiment freely.
 
 ```bash
-git clone https://github.com/MollinBrett/bronx-line-watch.git
+git clone https://github.com/sfsourdoh-agents/bronx-line-watch.git
 ```
 
 ```bash
@@ -136,7 +136,7 @@ wrong and fix its instructions in `agents/<name>/agent.md`, not just the code.
 
 ## Your issues
 
-Everything labeled [`Angel`](https://github.com/MollinBrett/bronx-line-watch/issues?q=is%3Aopen+label%3AAngel)
+Everything labeled [`Angel`](https://github.com/sfsourdoh-agents/bronx-line-watch/issues?q=is%3Aopen+label%3AAngel)
 is reserved for you; the agents skip it. A good order:
 
 1. **#4**: name the Spanish Telegram channel. A quick win only a native speaker can do well.

@@ -28,27 +28,37 @@ GitHub -> Settings -> Rules -> Rulesets -> the ruleset for `main`:
 - Require a pull request before merging, with **1 approval** for now (step 6 lowers it to 0)
 - Require status checks to pass: `test`
 - Block force pushes
-- **No bypass list** (otherwise your admin rights flow through to the agents' token)
+- **No bypass list** (anyone on it, and any token of theirs, could push to `main` around the gate)
 
 Also on GitHub -> Settings -> General -> Pull Requests: turn **Allow auto-merge off**. The agents
 can push to a pull request's branch. With auto-merge switched on for that pull request, a commit
 an agent pushes after you looked reaches `main` as soon as `test` passes, with nobody reading it.
 
-The agents' PRs are opened with your token, so they show up as authored by you, and GitHub won't
-let you approve your own pull requests. That is why the ruleset ends up at 0 approvals. What keeps
+**Pull requests are limited to collaborators.** The repo is public, but only people who have been
+given access can open a pull request (the repository's `pull_request_creation_policy` is
+`collaborators_only`). People without access can still open issues and comment.
+
+The agents act as `sfsourdoh-ai`, a machine account that belongs to the `sfsourdoh-agents`
+organization and has Write on this repository only, so their pull requests show up as opened by it.
+Your own pull requests are still opened by you, and GitHub won't let you approve your own. That is
+why the ruleset ends up at 0 approvals. What keeps
 an agent from merging is not this ruleset: with 0 approvals the agents' token could merge any pull
 request whose CI is green. It is that the agents have no merge tool (see [Permissions](#permissions)).
 So the order matters: approvals stay at 1 until the deployed agents and their schedules are known
 to have no merge tool (step 6). An agent deployed before the tool list existed can still merge.
 The ruleset still does two jobs: it refuses a direct push to `main`, and it makes `test` pass first.
-(Later you can give the agents their own GitHub account instead.)
 
 ### 2. Create a GitHub token for the agents
-GitHub -> Settings -> Developer settings -> Fine-grained tokens -> new token:
+Sign in to GitHub as the machine account `sfsourdoh-ai`, not as yourself: a token from your own
+account would act as you. Settings -> Developer settings -> Fine-grained tokens -> new token:
+- Resource owner: **`sfsourdoh-agents`**, not the account itself
 - Repository access: **only** `bronx-line-watch`
 - Permissions: Contents (read/write), Pull requests (read/write), Issues (read/write). Nothing else - no Workflows, no Administration.
 - This token is able to merge a pull request (Contents write is all GitHub asks for). The agents can't use it that way because they have no merge tool, and they never see the token itself (step 4).
 - Expiration: 90 days (put a reminder on your calendar).
+
+While the organization requires approval for fine-grained tokens (the default), the token waits
+until an owner approves it: organization Settings -> Personal access tokens -> Pending requests.
 
 ### 3. Create the agents, sandbox, and vault
 Already done (IDs are in `claude-lock.json`). To change an agent later, edit its file and run,

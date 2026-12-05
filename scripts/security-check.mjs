@@ -309,8 +309,8 @@ const NEVER_AGENT_TOOLS = [
 // to the gate, which a person has to explain in the pull request (SECURITY.md section 3).
 // To update one after an intended change: the failure message prints the new value.
 const PINNED_AGENT_FILES = {
-  "agents/maintainer/agent.md": "4e386a17655597a19a8933066b58ee2b3394b97f23073fe07f97aa451957c594",
-  "agents/security-guard/agent.md": "e9e1b71c3571cee62bcfadc5afc67700b04304f082fe9ced25920e34a9ef97a0",
+  "agents/maintainer/agent.md": "b447c33134ad7077a1fa40526f805dfb0920817855fa0464a0f8901398353119",
+  "agents/security-guard/agent.md": "53fa2e95367925f724bc7b8813e26b772e658c00f874099f64241e27f8ffcc84",
   "scripts/schedule-agents.ts": "ac781a7a5f077a47f54509ae318394d78029b6ed3473ac448f8ea42a0daadfe9",
 };
 // The lines of a YAML text that carry settings: not blank, not a comment. Only a space and a
