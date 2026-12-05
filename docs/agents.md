@@ -12,6 +12,15 @@ merges is switched on for them (see [Permissions](#permissions)).
 Agent definitions are version-controlled files synced with the `ant` CLI. Edit a file and
 re-run `ant apply` to update an agent; the IDs live in `claude-lock.json` (commit it).
 
+**Changing an agent takes two edits in one pull request.** The gate pins each agent file, and
+`scripts/schedule-agents.ts`, by content (`PINNED_AGENT_FILES` in `scripts/security-check.mjs`).
+Edit the file, run `npm run security`, and it fails with the new value to put on that file's
+line. That is on purpose: a change to what an agent is told, or to its schedule or budget, can't
+slip through as an ordinary edit. It always shows up as a change to the gate, which the pull
+request has to explain. The commands in `package.json` and the ids in `claude-lock.json` are
+pinned too (`PINNED_PACKAGE_SCRIPTS`, `LOCK_IDS`); `ant apply` changes versions and hashes in the
+lockfile, never ids, so committing it after an apply needs no gate change.
+
 ## One-time setup
 
 ### 1. Protect `main`
