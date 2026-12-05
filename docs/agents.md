@@ -141,7 +141,16 @@ speed you review. Its rules are in `agents/maintainer/agent.md`. Before you merg
 - **Read the test changes.** The only edit it may make to an existing test is `it.fails` to `it`, for
   the issue it is fixing. Any other change to an existing test is a reason to close the pull request.
 - When it can't fix a finding inside its rules, it comments on the issue instead, starting with
-  "Maintainer: can't fix this unattended". Those issues are waiting for a person.
+  "Maintainer: can't fix this unattended". Those issues are waiting for Brett or Angel: it tries
+  again only after one of them replies.
+
+## Whose word the maintainer takes
+Anyone can comment on a public repo, so the maintainer takes a reply, a decision or an approval only
+when `MollinBrett` (Brett) or `agutierrez0` (Angel) wrote it. A comment from anyone else, a bot or
+another agent included, is information to it: it can't approve a change, settle a question the
+maintainer left for a person, or put an issue back in its queue. Labels still steer it, because only
+people with access and the agents can apply one. The two account names are in
+`agents/maintainer/agent.md`. Changing them changes that file's pin in the gate.
 
 ## Permissions
 - **Shell commands (`bash`) are always allowed.** The sandbox holds no secrets (the GitHub token

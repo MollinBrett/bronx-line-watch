@@ -21,4 +21,4 @@ Humans and agents follow the same rules here.
 ## Issue labels
 - `Angel` - reserved for Angel to learn from. Agents skip these.
 - `agent-ok` - small and clearly specified; the maintainer agent may pick it up.
-- `security` - filed by the security guard or anyone else. The maintainer agent fixes these one at a time, oldest first. Add `Brett` to one to keep the agent off it.
+- `security` - filed by the security guard or anyone else. People without access can't apply a label, so a report from outside gets this one only after one of us has read it. The label is what puts an issue in the maintainer agent's queue: it fixes these one at a time, oldest first. Add `Brett` to one to keep the agent off it.
