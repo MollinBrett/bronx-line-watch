@@ -6,7 +6,7 @@ merges is switched on for them (see [Permissions](#permissions)).
 
 | Agent | Schedule (New York time) | Spend cap per run | Does |
 |---|---|---|---|
-| `agents/maintainer` | daily 4:15 AM | $5 | Fixes failing tests, feed-format changes, outdated packages, `agent-ok` issues |
+| `agents/maintainer` | daily 4:15 AM | $5 | Fixes failing tests, feed-format changes, outdated packages, `agent-ok` issues, and `security` findings one at a time |
 | `agents/security-guard` | daily 5:45 AM | $3 | `npm audit`, secret leaks, prompt-injection tests, unsafe code; files `security` issues |
 
 Agent definitions are version-controlled files synced with the `ant` CLI. Edit a file and
@@ -127,6 +127,30 @@ widens an agent's GitHub tools, and lower it again only after re-applying and re
 ## Knowing what the agents did
 - Every run is a session in the Console (platform.claude.com -> Managed Agents -> Sessions).
 - Their work shows up as PRs from `maintainer/*` and `security/*` branches and issues labeled `security`.
+
+## When the maintainer fixes a security finding
+The maintainer takes open `security` issues one at a time, oldest first, and opens each fix from a
+`maintainer/fix-<issue>-<topic>` branch. It skips issues labeled `Angel` or `Brett` and ones titled
+"URGENT:", and it starts no new fix while one of its fix pull requests is open, so it moves at the
+speed you review. Its rules are in `agents/maintainer/agent.md`. Before you merge one:
+
+- **Run `npm run eval`** on `main` and on the branch, and compare. The agent can't: it has no API key
+  and is told never to spend credit. The eval puts Claude's real rewrites through the safety check, so
+  a `safety:` line that is new on the branch means the fix blocks a text that should go out. A check
+  that blocks real alerts pauses the watcher.
+- **Read the test changes.** The only edit it may make to an existing test is `it.fails` to `it`, for
+  the issue it is fixing. Any other change to an existing test is a reason to close the pull request.
+- When it can't fix a finding inside its rules, it comments on the issue instead, starting with
+  "Maintainer: can't fix this unattended". Those issues are waiting for Brett or Angel: it tries
+  again only after one of them replies.
+
+## Whose word the maintainer takes
+Anyone can comment on a public repo, so the maintainer takes a reply, a decision or an approval only
+when `MollinBrett` (Brett) or `agutierrez0` (Angel) wrote it. A comment from anyone else, a bot or
+another agent included, is information to it: it can't approve a change, settle a question the
+maintainer left for a person, or put an issue back in its queue. Labels still steer it, because only
+people with access and the agents can apply one. The two account names are in
+`agents/maintainer/agent.md`. Changing them changes that file's pin in the gate.
 
 ## Permissions
 - **Shell commands (`bash`) are always allowed.** The sandbox holds no secrets (the GitHub token
