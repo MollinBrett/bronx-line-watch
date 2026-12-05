@@ -2,13 +2,17 @@
 
 `npm run eval` checks whether Claude's rewrites of MTA alerts are any good, using Claude
 to grade Claude. Run it whenever you change the prompt, the model, or the effort setting.
-It reads `CLAUDE_MODEL` and `CLAUDE_EFFORT` through the same function as the live watcher
+It reads `BLW_CLAUDE_MODEL` and `BLW_CLAUDE_EFFORT` through the same function as the live watcher
 (`rewriteOptionsFromEnv()` in `src/rewrite.ts`), so set them the way production has them,
 or to the setting you want to try:
 
 ```bash
-CLAUDE_EFFORT=medium npm run eval
+BLW_CLAUDE_EFFORT=medium npm run eval
 ```
+
+The `BLW_` prefix matters: Claude Code sets its own `CLAUDE_EFFORT` in its sessions, so the
+app uses names only it reads. Otherwise an eval run from Claude Code could quietly test a
+different setting from production (#70).
 
 ```
 test alerts ──> [1] rewrite (the same code the live service uses) ──> EN + ES message
@@ -69,6 +73,17 @@ That's why the agents are forbidden from running it.
   that the current filter accepts as real-time, three `Planned - ...` alerts that the
   live service excludes, and two synthetic cases. Real-time disruptions are therefore
   still underrepresented.
+
+## The other eval: "My stations" matching
+
+Deciding which riders an alert reaches (#49) is plain code, not a Claude call, so it has
+its own eval set that costs nothing: `evals/matching-cases.ts`. Each case is a real alert
+from the same Nov 1, 2026 snapshot, labeled by hand with stations it should reach and
+stations it should not. The cases run as part of `npm test`
+(`test/stations-matching.test.ts`), so a change that breaks matching fails CI.
+
+When a rider reports a text they shouldn't have got, or one they missed, add that alert to
+the fixture and a case for it.
 
 ## Is this a standard?
 

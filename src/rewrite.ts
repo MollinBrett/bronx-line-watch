@@ -3,6 +3,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { Alert } from "./mta.js";
 import { plainPunctuation } from "./sms.js";
+import type { RewriteFailure } from "./state.js";
 
 export const RiderMessage = z.object({
   en: z.string().describe("Plain-English text message for riders"),
@@ -45,16 +46,31 @@ export interface RewriteOptions {
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 /**
- * Model and effort from CLAUDE_MODEL / CLAUDE_EFFORT. The live watcher and the eval both
+ * Model and effort from BLW_CLAUDE_MODEL / BLW_CLAUDE_EFFORT. The live watcher and the eval both
  * use this, so an eval always tests the configuration production would run.
+ *
+ * The BLW_ prefix (Bronx Line Watch) is deliberate: Claude Code sets its own CLAUDE_EFFORT in
+ * its sessions, so an unprefixed name silently changed what `npm run eval` tested (#70).
  */
+/**
+ * A warning for each old setting name that is still set while its new name is not: the old
+ * names are ignored now, so a service configured with them would quietly run on the defaults.
+ */
+export function ignoredRewriteSettings(env = process.env): string[] {
+  const warnings: string[] = [];
+  for (const [old, name] of [["CLAUDE_MODEL", "BLW_CLAUDE_MODEL"], ["CLAUDE_EFFORT", "BLW_CLAUDE_EFFORT"]] as const) {
+    if (env[old] && !env[name]) warnings.push(`${old} is set but no longer read: set ${name} instead, or the default is used`);
+  }
+  return warnings;
+}
+
 export function rewriteOptionsFromEnv(env = process.env): Required<RewriteOptions> {
-  const effort = env.CLAUDE_EFFORT ?? "low";
+  const effort = env.BLW_CLAUDE_EFFORT ?? "low";
   if (!(EFFORTS as readonly string[]).includes(effort)) {
-    throw new Error(`CLAUDE_EFFORT must be one of ${EFFORTS.join(", ")}; got "${effort}"`);
+    throw new Error(`BLW_CLAUDE_EFFORT must be one of ${EFFORTS.join(", ")}; got "${effort}"`);
   }
   return {
-    model: env.CLAUDE_MODEL ?? "claude-opus-5-5",
+    model: env.BLW_CLAUDE_MODEL ?? "claude-opus-5-5",
     effort: effort as (typeof EFFORTS)[number],
   };
 }
@@ -80,6 +96,10 @@ export async function rewriteAlert(
     },
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: alertPrompt(alert) }],
+  }, {
+    // No retries inside the SDK: the next poll is the retry, and it goes through the circuit
+    // breaker, which counts one request per call (#56).
+    maxRetries: 0,
   });
 
   if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
@@ -91,4 +111,17 @@ export async function rewriteAlert(
   // Straighten quotes and dashes here, before the safety check sees the text, so the text
   // that is checked is exactly the text that is sent (#18).
   return { en: plainPunctuation(msg.en), es: plainPunctuation(msg.es) };
+}
+
+/**
+ * Why a rewriteAlert() call threw. It is unusable output, the same as rewriteAlert() returning
+ * null, only when that is known: the SDK's own error for an answer it could not read (its
+ * parse() throws one on JSON cut off by max_tokens). Everything else is a failed call: an
+ * APIError (network, overload, an error status, rate or spend limit), or a connection that
+ * dropped while the answer was being read, which arrives as a plain TypeError or SyntaxError.
+ * A failed call is retried for as long as the alert is active, so a guess must lean this way:
+ * calling a network blip "output" three times would drop a real alert for good.
+ */
+export function rewriteFailureKind(err: unknown): RewriteFailure {
+  return err instanceof Anthropic.AnthropicError && !(err instanceof Anthropic.APIError) ? "output" : "api";
 }

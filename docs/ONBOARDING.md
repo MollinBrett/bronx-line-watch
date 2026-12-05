@@ -14,7 +14,7 @@ what "good" means, and building agents of your own.** That's increasingly what t
 | **Watcher** | Render (always on) | Checks the MTA's alert feed every minute. When a Bronx line has a new disruption, asks Claude to rewrite it, runs a safety check, and posts it. |
 | **Telegram** | [@bronxlinewatch](https://t.me/bronxlinewatch), [@bronxlinewatch_es](https://t.me/bronxlinewatch_es) | Where alerts go today. |
 | **SMS** | (888) 527-6698 (888-5-BRONX-8) | Turns on once Twilio approves the number. |
-| **Website** | [mollinbrett.github.io/bronx-line-watch](https://mollinbrett.github.io/bronx-line-watch/) | Sign-up page, terms, privacy policy. Served from `docs/`. |
+| **Website** | [sfsourdoh-agents.github.io/bronx-line-watch](https://sfsourdoh-agents.github.io/bronx-line-watch/) | Sign-up page, terms, privacy policy. Served from `docs/`. |
 | **Maintainer agent** | Claude Managed Agents, daily 4:15 AM | Runs the tests, checks the feed, upgrades packages, and implements `agent-ok` issues. Opens pull requests. |
 | **Security guard agent** | Claude Managed Agents, daily 5:45 AM | Looks for leaked secrets, vulnerable packages, and prompt-injection holes. Files `security` issues. |
 
@@ -29,30 +29,75 @@ a second person's approval. **For agent pull requests, that second person is you
 
 ## Day one setup (about 30 minutes)
 
-You'll need Node 22+, git, and an Anthropic API key. Brett invited you to the
-**bronx-line-watch** workspace in the [Claude Console](https://platform.claude.com): create your
-key there (Settings → API Keys). That workspace has a spend limit, so experiment freely.
+You'll need Node 22 (what CI and Render run; `.nvmrc` pins it), git, the GitHub CLI (`gh`), and
+an Anthropic API key. Brett invited you to the **bronx-line-watch** workspace in the
+[Claude Console](https://platform.claude.com): create your key there (Settings → API Keys). That
+workspace has a spend limit, so experiment freely.
+
+### 1. Fork first, then clone your fork
+
+Fork [sfsourdoh-agents/bronx-line-watch](https://github.com/sfsourdoh-agents/bronx-line-watch)
+to **your own** GitHub account. The repo only takes pull requests from collaborators, so ask Brett
+to add you.
 
 ```bash
-git clone https://github.com/MollinBrett/bronx-line-watch.git
+git clone https://github.com/<your-username>/bronx-line-watch.git
 ```
 
 ```bash
-cd bronx-line-watch && npm install
+cd bronx-line-watch && git remote add upstream https://github.com/sfsourdoh-agents/bronx-line-watch.git
+```
+
+`origin` is your fork: push your branches there. `upstream` is the real project: stay current with
+`git pull upstream main`, and open pull requests into `sfsourdoh-agents:main`. Issues live on
+`sfsourdoh-agents` too.
+
+Install `gh` (`brew install gh`, or download it from [cli.github.com](https://cli.github.com)), then
+sign in as yourself:
+
+```bash
+gh auth login
+```
+
+### 2. Connect Claude Code to this local folder, not a cloud environment
+
+Open the clone in Claude Code **on your own computer**: in the desktop app pick the
+`bronx-line-watch` folder, or run `claude` inside it. Don't start it in a cloud environment. Your
+`.env` and API key stay on your machine (git ignores `.env`, so it's never pushed), and without
+them Claude can't run `npm run once` or `npm run eval` for you.
+
+### 3. Install and test
+
+```bash
+nvm install 22 && nvm use
+```
+
+If zsh says `nvm: command not found`, nvm isn't loaded in your shell: add
+`export NVM_DIR="$HOME/.nvm"` and `. "$NVM_DIR/nvm.sh"` to `~/.zshrc` and open a new terminal.
+
+```bash
+npm install
 ```
 
 ```bash
 npm test
 ```
 
-All tests should pass (a couple are marked "expected fail": those are open bugs waiting for a fix,
-one of them yours). Now set your key for this terminal and run the watcher once against the live
-MTA feed. It only prints; it never posts or texts. The first run just records the current alerts;
-run it again later to see Claude's rewrite of anything new.
+All test files should pass. Many tests (over 100 today) are marked "expected fail": those are open
+bugs waiting for a fix, one of them yours.
+
+### 4. Add your key and run the watcher once
+
+Put your key in a `.env` file, which `npm run once`, `npm run eval` and `npm run dev` all read.
+Never paste a key into a chat with Claude or commit it.
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...
+cp .env.example .env
 ```
+
+Fill in `ANTHROPIC_API_KEY=` in `.env`, then run the watcher once against the live MTA feed. It
+only prints; it never posts or texts. The first run just records the current alerts; run it again
+later to see Claude's rewrite of anything new.
 
 ```bash
 npm run once
@@ -66,6 +111,23 @@ npm run eval
 ```
 
 How it works, and how it compares to standard eval tools: [`docs/EVALS.md`](EVALS.md).
+
+### When Claude Code runs these for you
+
+Claude Code runs commands in a sandbox, and some of these steps trip it. None of it means anything
+is broken:
+
+- **Anything that writes to `.git`** (cloning, `git remote add`, committing, switching branches) is
+  blocked. Run those yourself in a terminal.
+- **`npm install` says your cache has root-owned files and to run `sudo chown`.** Don't; that's
+  the sandbox blocking `~/.npm`. Have Claude pass `--cache "$TMPDIR/npm-cache"`.
+- **`npm run once` and `npm run eval` fail** with `listen EPERM` (tsx's wrapper) or
+  `fetch failed` (Node ignoring the sandbox's proxy). Claude can run the same thing as
+  `NODE_USE_ENV_PROXY=1 node --env-file-if-exists=.env --import tsx src/main.ts --once --dry-run`
+  (or `evals/run.ts` for the eval).
+- **`gh` fails with `tls: failed to verify certificate`** because the sandbox blocks the macOS
+  certificate check. Claude has to run `gh` outside the sandbox, which asks for your approval.
+- **`failed to copy trust settings of system certificate`** lines are noise; ignore them.
 
 ## Your own test channel: see real posts without touching production
 
@@ -136,7 +198,7 @@ wrong and fix its instructions in `agents/<name>/agent.md`, not just the code.
 
 ## Your issues
 
-Everything labeled [`Angel`](https://github.com/MollinBrett/bronx-line-watch/issues?q=is%3Aopen+label%3AAngel)
+Everything labeled [`Angel`](https://github.com/sfsourdoh-agents/bronx-line-watch/issues?q=is%3Aopen+label%3AAngel)
 is reserved for you; the agents skip it. A good order:
 
 1. **#4**: name the Spanish Telegram channel. A quick win only a native speaker can do well.

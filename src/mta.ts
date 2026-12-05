@@ -8,6 +8,11 @@ export const MTA_ALERTS_URL =
 export interface Alert {
   id: string;
   routes: string[];
+  /**
+   * GTFS parent station IDs the alert names ("401", "D05"), in feed order, no repeats.
+   * Empty means the MTA listed no stops: the alert is about the whole line.
+   */
+  stops: string[];
   /** MTA's own category, e.g. "Delays", "Planned - Stops Skipped". */
   type: string;
   header: string;
@@ -28,7 +33,11 @@ const FeedSchema = z.object({
       id: z.string(),
       alert: z.object({
         active_period: z.array(z.object({ start: z.number(), end: z.number().optional() })).optional(),
-        informed_entity: z.array(z.object({ route_id: z.string().optional() })).optional(),
+        // A stop_id that isn't text (null, a number) is treated as missing. One odd field must
+        // not make the whole feed unreadable.
+        informed_entity: z
+          .array(z.object({ route_id: z.string().optional(), stop_id: z.string().optional().catch(undefined) }))
+          .optional(),
         header_text: Translations,
         description_text: Translations,
         "transit_realtime.mercury_alert": z
@@ -39,6 +48,18 @@ const FeedSchema = z.object({
   ),
 });
 
+/**
+ * Subway stop IDs are three characters for the station ("401") plus N or S for one
+ * platform ("401N"). Riders pick stations, not platforms, so drop the direction.
+ */
+export function parentStopId(stopId: string): string {
+  const id = stopId.trim().toUpperCase();
+  return /^[A-Z0-9]{3}[NS]$/.test(id) ? id.slice(0, 3) : id;
+}
+
+/** Real ids look like "lmm:alert:12345" or "lmm:planned_work:28103". */
+const ALERT_ID = /^(?!__proto__$)[A-Za-z0-9:._-]{1,200}$/;
+
 function plainText(t: z.infer<typeof Translations>): string {
   return t?.translation.find((x) => x.language === "en")?.text.trim() ?? "";
 }
@@ -46,14 +67,23 @@ function plainText(t: z.infer<typeof Translations>): string {
 /** Parse a raw feed body into Alerts. Throws if the MTA changes the shape we depend on. */
 export function parseFeed(raw: unknown): Alert[] {
   const feed = FeedSchema.parse(raw);
-  return feed.entity.map(({ id, alert }) => {
+  // The id becomes a key in the state file. One odd entry is dropped, not allowed to fail the
+  // whole feed or to slip past the "already announced" memory (#96).
+  const entities = feed.entity.filter(({ id }) => ALERT_ID.test(id));
+  const dropped = feed.entity.length - entities.length;
+  if (dropped) console.warn(`[mta] ignored ${dropped} feed entr${dropped === 1 ? "y" : "ies"} with a malformed id`);
+  return entities.map(({ id, alert }) => {
     const meta = alert["transit_realtime.mercury_alert"];
     const routes = [
       ...new Set((alert.informed_entity ?? []).flatMap((e) => (e.route_id ? [e.route_id] : []))),
     ];
+    const stops = [
+      ...new Set((alert.informed_entity ?? []).flatMap((e) => (e.stop_id ? [parentStopId(e.stop_id)] : []))),
+    ].filter(Boolean); // a blank stop_id names no stop
     return {
       id,
       routes,
+      stops,
       type: meta?.alert_type ?? "Unknown",
       header: plainText(alert.header_text),
       description: plainText(alert.description_text),
