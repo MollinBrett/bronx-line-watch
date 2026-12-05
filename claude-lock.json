@@ -9,16 +9,16 @@
     "./agents/maintainer/agent.md": {
       "kind": "agent",
       "id": "agent_01XGScSc27wqZa8apundnm2h",
-      "version": "8",
-      "hash": "2cf460537ba4b1d6148e5d7a984f38c3",
-      "remote_hash": "1d33902d8258021c8277969ab8ec785a"
+      "version": "9",
+      "hash": "c4dd3c7699692cda0da9cc4212c362dc",
+      "remote_hash": "9282d2011ef4d94d30bbe94f77b73fb1"
     },
     "./agents/security-guard/agent.md": {
       "kind": "agent",
       "id": "agent_016SrzsFm382tanVL7E2Cqur",
-      "version": "8",
-      "hash": "191c67d8f79fed9d24dd00eff35fc57a",
-      "remote_hash": "6e3a5f15b346d4d9e384459ed6e531eb"
+      "version": "9",
+      "hash": "3acf4224b9fd1b4b644336b2f66f49af",
+      "remote_hash": "a201973daf46c7579405e99600f4871a"
     },
     "./environments/agent-sandbox.yaml": {
       "kind": "environment",
