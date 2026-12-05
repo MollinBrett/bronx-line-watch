@@ -5,6 +5,7 @@ Humans and agents follow the same rules here.
 ## Workflow
 - Branch from `main`, open a pull request, wait for CI to pass, and a person merges it. No approving review is required. Nobody pushes to `main` directly - not people, not agents - and the agents have no tool that merges.
 - Agent branches are prefixed: `maintainer/...`, `security/...`.
+- The code reviewer agent comments on every pull request, with a verdict. It is advice: it never approves, and its "ready for a human reviewer" does not replace a person reading the diff before merging.
 - CI must pass: the security gate, type check and tests. Run it all locally with `npm run check`.
 - Read [SECURITY.md](SECURITY.md) before changing dependencies, prompts, the safety check, agents, or CI.
 

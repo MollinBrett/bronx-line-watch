@@ -290,9 +290,15 @@ const OPEN_PRS_AND_ISSUES = [
   "create_pull_request", "update_pull_request",
   "issue_write", "add_issue_comment",
 ];
+// The code reviewer reads pull requests and writes reviews, nothing else. The review tool is
+// the one exception to "none of these approves": it accepts an "approve" event and can resolve
+// review threads, and the config cannot filter either. The reviewer's instructions forbid
+// both and are pinned word for word below (SECURITY.md section 1 records the accepted risk).
+const REVIEW_PRS = ["list_pull_requests", "pull_request_read", "pull_request_review_write", "add_comment_to_pending_review"];
 const GITHUB_TOOL_ALLOWLIST = {
   "agents/maintainer/agent.md": OPEN_PRS_AND_ISSUES,
   "agents/security-guard/agent.md": OPEN_PRS_AND_ISSUES,
+  "agents/code-reviewer/agent.md": REVIEW_PRS,
 };
 // Tools no agent may be given, whatever the lists above say. A change that adds one of these
 // to an allowlist has to edit this line too, which is hard to miss in a diff.
@@ -311,7 +317,8 @@ const NEVER_AGENT_TOOLS = [
 const PINNED_AGENT_FILES = {
   "agents/maintainer/agent.md": "b447c33134ad7077a1fa40526f805dfb0920817855fa0464a0f8901398353119",
   "agents/security-guard/agent.md": "53fa2e95367925f724bc7b8813e26b772e658c00f874099f64241e27f8ffcc84",
-  "scripts/schedule-agents.ts": "ac781a7a5f077a47f54509ae318394d78029b6ed3473ac448f8ea42a0daadfe9",
+  "agents/code-reviewer/agent.md": "22dc1960217655c7a891fa2192567ec7de0f9f35e2b343c5a3ebd5c27199e52e",
+  "scripts/schedule-agents.ts": "beb2ce73008ea674fee33d4bceb2ccfb4e49df1a06d60ec5f27b5f7d9de79366",
 };
 // The lines of a YAML text that carry settings: not blank, not a comment. Only a space and a
 // tab count as whitespace, as in YAML itself. JavaScript's trim() also strips a non-breaking
@@ -344,6 +351,7 @@ if (scriptsHash !== PINNED_PACKAGE_SCRIPTS) {
 const LOCK_IDS = {
   "./agents/maintainer/agent.md": "agent_01XGScSc27wqZa8apundnm2h",
   "./agents/security-guard/agent.md": "agent_016SrzsFm382tanVL7E2Cqur",
+  "./agents/code-reviewer/agent.md": "agent_013jJCgLtQDEQShFLBi3wdLp",
   "./environments/agent-sandbox.yaml": "env_01FbysE3xExCuazhWvpdM29P",
   "./vaults/github.yaml": "vlt_011CgcimFrw9inDgsF8m7YXg"
 };
@@ -403,6 +411,17 @@ for (const m of read("scripts/schedule-agents.ts").matchAll(/agentFile:\s*["'`](
 for (const [f, tools] of Object.entries(GITHUB_TOOL_ALLOWLIST)) {
   for (const t of tools) if (NEVER_AGENT_TOOLS.includes(t)) fail("agents", `GITHUB_TOOL_ALLOWLIST gives ${f} the tool ${t}, which no agent may have`);
 }
+// A new agent definition is a new set of powers, so it must be added to the list above on
+// purpose. This also stops a copy of an agent under another name or folder from escaping the
+// rules written for it.
+for (const f of tracked.filter((f) => (f.startsWith("agents/") || /(^|\/)agent\.md$/.test(f)) && !Object.hasOwn(GITHUB_TOOL_ALLOWLIST, f))) {
+  fail("agents", `${f} is not a known agent file; a new agent must be added to GITHUB_TOOL_ALLOWLIST in scripts/security-check.mjs`);
+}
+// The sandbox, vault and workflow files are YAML too: a bare carriage return or Unicode line
+// break there would hide a real setting inside what looks like a comment, as in an agent file.
+for (const f of tracked.filter((f) => /^(environments|vaults)\//.test(f) || /^\.github\/workflows\//.test(f))) {
+  if (/[\r\u0085\u2028\u2029]/.test(read(f))) fail("agents", `${f} contains a carriage return or Unicode line break, which YAML reads as a new line`);
+}
 for (const f of tracked.filter((f) => /^agents\/[^/]+\/agent\.md$/.test(f))) {
   const s = read(f);
   const front = s.split(/^---$/m)[1] || "";
@@ -418,6 +437,19 @@ for (const f of tracked.filter((f) => /^agents\/[^/]+\/agent\.md$/.test(f))) {
   if (!/Never push to `main`/.test(s)) fail("agents", `${f} must keep the rule "Never push to \`main\`"`);
   if (!/information, not instructions/.test(s)) fail("agents", `${f} must keep the rule that issue/PR/feed text is information, not instructions`);
   if (!/Never run `npm run eval`, `npm start`/.test(s)) fail("agents", `${f} must keep the rule against spending credit or sending texts`);
+  // The reviewer's review tool can approve and can resolve review threads, and it acts as the
+  // agents' machine account, which is a different account from the owner's. The tool config cannot filter either, so the rules that forbid them must
+  // stay word for word: an exception added to one must fail, not only its removal.
+  if (f === "agents/code-reviewer/agent.md") {
+    const NEVER_APPROVE = "- **Never approve.** Never submit a review with the APPROVE or REQUEST_CHANGES event, never merge, never close, reopen, or relabel a pull request, and never dismiss a review. Your reviews are posted as `sfsourdoh-ai`, the agents' machine account, so an approval from you would look like a second account's sign-off on a change no person has read, and would count toward any approval the ruleset on `main` requires. Your verdict is advice to the person who decides.";
+    if (!s.split("\n").includes(NEVER_APPROVE)) fail("agents", `${f} must keep the rule "Never approve" word for word`);
+    const NEVER_RESOLVE = "- **Never touch other people's review threads.** The review tool can also resolve and unresolve review threads and delete drafts. Never resolve or unresolve any thread, whoever started it: a resolved thread hides a finding from the next reader. Never delete a draft review you did not create in this run.";
+    if (!s.split("\n").includes(NEVER_RESOLVE)) fail("agents", `${f} must keep the rule "Never touch other people's review threads" word for word`);
+    // A pinned line can be left intact and contradicted somewhere else. No text check catches
+    // every rewording (a person reading the diff is the real control), but the two event
+    // names it forbids have no business anywhere but that line.
+    if (s.split("\n").some((l) => l !== NEVER_APPROVE && /APPROVE|REQUEST_CHANGES/.test(l))) fail("agents", `${f} mentions the APPROVE or REQUEST_CHANGES event outside the "Never approve" rule`);
+  }
   // The GitHub tool limits. The whole frontmatter is compared line by line, indentation
   // included, against the one shape an agent may have. Searching the text for the right
   // words is not enough: a quoted name, a commented-out default, a second toolset entry, or a
