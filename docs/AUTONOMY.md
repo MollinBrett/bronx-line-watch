@@ -96,6 +96,6 @@ Like the hosting companies that used to just turn a hacked site off: **when in d
 3. **Keys, if a leak is possible:** revoke the Anthropic key (Console → API Keys), regenerate the
    Telegram bot token (@BotFather → `/revoke`), and rotate the Twilio auth token. Then put the
    new values in Render.
-4. **GitHub:** if the agents' token may be involved, delete it (Settings → Developer settings).
+4. **GitHub:** if the agents' token may be involved, revoke it. As an owner of `sfsourdoh-agents`: organization Settings → Personal access tokens → Active tokens. Or sign in as `sfsourdoh-ai` and delete it (Settings → Developer settings).
 
 Practice this once (#55), so it's quick when it matters.

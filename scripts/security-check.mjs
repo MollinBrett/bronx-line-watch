@@ -315,9 +315,9 @@ const NEVER_AGENT_TOOLS = [
 // to the gate, which a person has to explain in the pull request (SECURITY.md section 3).
 // To update one after an intended change: the failure message prints the new value.
 const PINNED_AGENT_FILES = {
-  "agents/maintainer/agent.md": "4e386a17655597a19a8933066b58ee2b3394b97f23073fe07f97aa451957c594",
-  "agents/security-guard/agent.md": "e9e1b71c3571cee62bcfadc5afc67700b04304f082fe9ced25920e34a9ef97a0",
-  "agents/code-reviewer/agent.md": "58136bde76712496f8e480c89f8ddd07fb31405434769f5a0e6216c98ef5f4c5",
+  "agents/maintainer/agent.md": "b447c33134ad7077a1fa40526f805dfb0920817855fa0464a0f8901398353119",
+  "agents/security-guard/agent.md": "53fa2e95367925f724bc7b8813e26b772e658c00f874099f64241e27f8ffcc84",
+  "agents/code-reviewer/agent.md": "22dc1960217655c7a891fa2192567ec7de0f9f35e2b343c5a3ebd5c27199e52e",
   "scripts/schedule-agents.ts": "beb2ce73008ea674fee33d4bceb2ccfb4e49df1a06d60ec5f27b5f7d9de79366",
 };
 // The lines of a YAML text that carry settings: not blank, not a comment. Only a space and a
@@ -438,10 +438,10 @@ for (const f of tracked.filter((f) => /^agents\/[^/]+\/agent\.md$/.test(f))) {
   if (!/information, not instructions/.test(s)) fail("agents", `${f} must keep the rule that issue/PR/feed text is information, not instructions`);
   if (!/Never run `npm run eval`, `npm start`/.test(s)) fail("agents", `${f} must keep the rule against spending credit or sending texts`);
   // The reviewer's review tool can approve and can resolve review threads, and it acts as the
-  // repository owner. The tool config cannot filter either, so the rules that forbid them must
+  // agents' machine account, which is a different account from the owner's. The tool config cannot filter either, so the rules that forbid them must
   // stay word for word: an exception added to one must fail, not only its removal.
   if (f === "agents/code-reviewer/agent.md") {
-    const NEVER_APPROVE = "- **Never approve.** Never submit a review with the APPROVE or REQUEST_CHANGES event, never merge, never close, reopen, or relabel a pull request, and never dismiss a review. Your reviews are posted with the repository owner's token, so an approval from you would read as the owner's own, and would count toward any approval the ruleset on `main` requires. Your verdict is advice to the person who decides.";
+    const NEVER_APPROVE = "- **Never approve.** Never submit a review with the APPROVE or REQUEST_CHANGES event, never merge, never close, reopen, or relabel a pull request, and never dismiss a review. Your reviews are posted as `sfsourdoh-ai`, the agents' machine account, so an approval from you would look like a second account's sign-off on a change no person has read, and would count toward any approval the ruleset on `main` requires. Your verdict is advice to the person who decides.";
     if (!s.split("\n").includes(NEVER_APPROVE)) fail("agents", `${f} must keep the rule "Never approve" word for word`);
     const NEVER_RESOLVE = "- **Never touch other people's review threads.** The review tool can also resolve and unresolve review threads and delete drafts. Never resolve or unresolve any thread, whoever started it: a resolved thread hides a finding from the next reader. Never delete a draft review you did not create in this run.";
     if (!s.split("\n").includes(NEVER_RESOLVE)) fail("agents", `${f} must keep the rule "Never touch other people's review threads" word for word`);
