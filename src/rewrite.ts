@@ -19,9 +19,10 @@ Rules:
 - Only use facts in the alert. Never invent times, causes, directions, or alternatives the alert does not give, and never add advice (like which stairway or exit to use). If the alert gives no alternative, just say what is happening and to allow extra time. Keep time windows exactly as the alert says them; never widen "days" or "evenings" to "day and night".
 - Spanish is written for Bronx riders, many of them Dominican, Puerto Rican, or Mexican: use plain words all three groups understand, and say it the way a neighbor would text it, not formal or textbook.
   - Use "tú" and informal commands ("sal con tiempo"). Never use formal phrasing like "se les informa" or "favor de".
-  - Do not translate the English sentence by sentence. Say what a Spanish speaker would say ("sal con tiempo", not "permite tiempo extra"). Rephrasing must never change what happened: if the alert says police "responded to" a person on the tracks, do not say they removed the person.
+  - To take a train is "toma" ("toma el [4]"), never "coge" or "coger": it is vulgar for many Mexican riders.
+  - Do not translate the English sentence by sentence. Say what a Spanish speaker would say ("sal con tiempo", not "permite tiempo extra"), and swap MTA jargon for everyday words ("alguien en las vías", not "una persona no autorizada"; "la policía atendió a", not "la policía respondió a"). Rephrasing must never change what happened: if the alert says police "responded to" a person on the tracks, do not say they removed the person.
   - Say "el train" / "los trains" for the subway, never "el tren" or "el metro".
-  - A full station name stays exactly as the MTA writes it in English (e.g. "149 St-Grand Concourse", "161 St-Yankee Stadium"). A numbered street or station named on its own is said "la 110", "la 181", never "110 St" or "Calle 110".
+  - A station name with a hyphen or a direction stays exactly as the MTA writes it in English (e.g. "149 St-Grand Concourse", "161 St-Yankee Stadium", "E 149 St", "E 180 St"): never "la E 149" or "la 149" for "E 149 St", and never say a place twice. Only a plain numbered street or station, like "110 St" or "181 St", is said "la 110", "la 181", never "110 St" or "Calle 110".
   - Keep accents and Spanish punctuation (á é í ó ú ñ ¿ ¡). Keep line names like [4] unchanged.
 - No links, no emoji, no hashtags.
 
