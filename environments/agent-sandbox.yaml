@@ -1,6 +1,9 @@
 # Sandbox the maintenance agents run in. Deny-by-default networking:
 # npm (to install and test), the agents' MCP servers (GitHub), GitHub itself,
-# and the MTA feed (to check live data when debugging). Nothing else.
+# the MTA feed (to check live data when debugging), and two public, read-only MTA data
+# sources: the MTA's static schedule files (rrgtfsfeeds.s3.amazonaws.com, that one bucket only)
+# and New York State's open data site (data.ny.gov). Nothing else.
+# The list is pinned by scripts/security-check.mjs: a new host needs a change there too.
 name: bronx-line-watch-sandbox
 config:
   type: cloud
@@ -12,3 +15,5 @@ config:
       - github.com
       - api.github.com
       - api-endpoint.mta.info
+      - rrgtfsfeeds.s3.amazonaws.com
+      - data.ny.gov

@@ -11,18 +11,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sdk = vi.hoisted(() => {
   /** Like the SDK's: `status` is set when the API answered with an error, undefined when the connection failed. */
-  class APIError extends Error {
+  class AnthropicError extends Error {}
+  class APIError extends AnthropicError {
     status: number | undefined;
     constructor(status: number | undefined, message: string) {
       super(message);
       this.status = status;
     }
   }
-  return { parse: vi.fn(), retrieve: vi.fn(), APIError };
+  return { parse: vi.fn(), retrieve: vi.fn(), APIError, AnthropicError };
 });
 vi.mock("@anthropic-ai/sdk", () => {
   class Anthropic {
     static APIError = sdk.APIError;
+    static AnthropicError = sdk.AnthropicError;
     beta = { messages: { parse: sdk.parse } };
     models = { retrieve: sdk.retrieve };
   }
@@ -51,6 +53,8 @@ const HOUR = 60 * MINUTE;
 /** What the watcher tried to send, in order. */
 let sent: { via: "telegram" | "sms"; to: string; text: string }[] = [];
 let feed: string[] = [];
+/** The MTA's category for every alert in the fake feed. */
+let feedType = "Delays";
 let telegramDown = false;
 let twilioDown = false;
 /** Called just before each text would reach Twilio, with how many went out before it. Throw to stop it. */
@@ -92,6 +96,7 @@ const withLink = { stop_reason: "end_turn", parsed_output: { en: "[4] delayed. R
 beforeEach(() => {
   sent = [];
   feed = [];
+  feedType = "Delays";
   telegramDown = false;
   twilioDown = false;
   beforeText = null;
@@ -115,7 +120,7 @@ beforeEach(() => {
           alert: {
             informed_entity: [{ route_id: "4" }],
             header_text: { translation: [{ text: `[4] trains are delayed (${id}).`, language: "en" }] },
-            "transit_realtime.mercury_alert": { alert_type: "Delays" },
+            "transit_realtime.mercury_alert": { alert_type: feedType },
           },
         }));
         return new Response(JSON.stringify({ entity }), { status: 200 });
@@ -158,6 +163,8 @@ beforeEach(() => {
     MAX_TEXTS_PER_HOUR: undefined,
     MAX_TEXTS_PER_DAY: undefined,
     MAX_SAFETY_BLOCKS_IN_A_ROW: undefined,
+    BLW_CLAUDE_MODEL: undefined,
+    BLW_CLAUDE_EFFORT: undefined,
     CLAUDE_MODEL: undefined,
     CLAUDE_EFFORT: undefined,
   });
@@ -392,7 +399,7 @@ describe("Claude calls per hour", () => {
     expect(state().breaker.tripped).toMatchObject({ reason: "claude-calls-per-hour", count: 2 });
   });
 
-  it("counts a call Claude answered with a refusal, which is billed and retried every poll", async () => {
+  it("counts a call Claude answered with a refusal, which is billed and tried again", async () => {
     sdk.parse.mockResolvedValue({ stop_reason: "refusal", parsed_output: null });
     await pollWith("a");
     for (let i = 0; i < 4; i++) await pollWith("a", "b");
@@ -405,16 +412,16 @@ describe("Claude calls per hour", () => {
     sdk.parse.mockRejectedValue(new sdk.APIError(529, "Overloaded"));
     await pollWith("a");
     for (let i = 0; i < 10; i++) await pollWith("a", "b");
-    expect(sdk.parse).toHaveBeenCalledTimes(10);
+    expect(sdk.parse).toHaveBeenCalledTimes(4); // tried further apart each time (#65)
     expect(state().breaker.tripped).toBeUndefined();
     sdk.parse.mockResolvedValue(good);
-    await pollWith("a", "b");
+    for (let i = 0; i < 6; i++) await pollWith("a", "b");
     expect(texts()).toHaveLength(2);
   });
 
   it.each([
     ["a dropped connection", () => new sdk.APIError(undefined, "Connection error.")],
-    ["an answer that didn't parse", () => new Error("Failed to parse structured output")],
+    ["an answer that didn't parse", () => new sdk.AnthropicError("Failed to parse structured output")],
   ])("counts a call that ended in %s, since it may have been billed", async (_what, error) => {
     sdk.parse.mockRejectedValue(error());
     await pollWith("a");
@@ -732,5 +739,105 @@ describe("a dry run", () => {
     expect(sdk.parse).toHaveBeenCalledTimes(1);
     expect(sent).toEqual([]);
     expect(state().breaker.tripped.reason).toBe("claude-calls-per-hour");
+  });
+});
+
+// Failed rewrites (#65), through the real main.ts: how each kind of failure reaches the retry
+// rules in src/state.ts. The rules themselves are tested in test/rewrite-retries.test.ts.
+describe("an alert Claude can't rewrite", () => {
+  const anHourOfPolls = async (...ids: string[]) => {
+    for (let i = 0; i < 60; i++) await pollWith(...ids);
+  };
+
+  it.each([
+    ["Claude refuses", () => sdk.parse.mockResolvedValue({ stop_reason: "refusal", parsed_output: null })],
+    ["the answer is cut off by max_tokens", () => sdk.parse.mockResolvedValue({ stop_reason: "max_tokens", parsed_output: null })],
+    ["the answer has no message in it", () => sdk.parse.mockResolvedValue({ stop_reason: "end_turn", parsed_output: null })],
+    ["the SDK can't parse the answer", () => sdk.parse.mockRejectedValue(new sdk.AnthropicError("Failed to parse structured output"))],
+  ])("costs 3 calls, not one a minute, when %s", async (_what, fail) => {
+    await pollWith("a");
+    fail();
+    await anHourOfPolls("a", "b");
+    expect(sdk.parse).toHaveBeenCalledTimes(3);
+    expect(toRiders()).toEqual([]);
+    expect(state().breaker.tripped).toBeUndefined();
+    expect(state().announced.b).toBeDefined();
+  });
+
+  it("keeps trying through an API outage, further apart each time, and sends it when the API is back", async () => {
+    await pollWith("a");
+    sdk.parse.mockRejectedValue(new sdk.APIError(529, "Overloaded"));
+    await anHourOfPolls("a", "b");
+    expect(sdk.parse).toHaveBeenCalledTimes(7); // minutes 1, 2, 4, 8, 16, 31, 46
+    expect(toRiders()).toEqual([]);
+    sdk.parse.mockResolvedValue(good);
+    await anHourOfPolls("a", "b");
+    expect(sdk.parse).toHaveBeenCalledTimes(8);
+    expect(texts()).toHaveLength(2);
+    expect(state().failures.b).toBeUndefined();
+  });
+
+  it.each([
+    ["the connection fails", () => new sdk.APIError(undefined, "Connection error.")],
+    ["the connection drops while the answer is read", () => new TypeError("terminated")],
+  ])("does not give the alert up when %s, however often", async (_what, error) => {
+    setEnv({ MAX_CLAUDE_CALLS_PER_HOUR: "100" }); // these calls may have been billed, so the breaker counts them
+    await pollWith("a");
+    sdk.parse.mockRejectedValue(error());
+    await anHourOfPolls("a", "b");
+    expect(sdk.parse).toHaveBeenCalledTimes(7);
+    expect(state().failures.b).toMatchObject({ n: 7, bad: 0 });
+    sdk.parse.mockResolvedValue(good);
+    await anHourOfPolls("a", "b");
+    expect(texts()).toHaveLength(2);
+  });
+
+  it("does not hold back another alert while one is failing", async () => {
+    await pollWith("a");
+    sdk.parse.mockImplementation(async (body: { messages: { content: string }[] }) =>
+      body.messages[0]!.content.includes("(b)") ? { stop_reason: "refusal", parsed_output: null } : good,
+    );
+    await anHourOfPolls("a", "b", "c");
+    expect(sdk.parse).toHaveBeenCalledTimes(4); // b three times, c once
+    expect(texts()).toHaveLength(2);
+  });
+});
+
+// Quiet hours (#19), through the real main.ts. The rules are tested in test/quiet-hours.test.ts.
+describe("quiet hours", () => {
+  const MIDNIGHT_NY = Date.parse("2026-11-20T05:00:00Z");
+  beforeEach(() => setEnv({ SMS_SUBSCRIBERS: "+17185550100:es:quiet,+13475550199:en" }));
+
+  it("at night, texts only the rider who didn't ask for them, and still posts to Telegram", async () => {
+    vi.setSystemTime(MIDNIGHT_NY);
+    await pollWith("a");
+    await pollWith("a", "b");
+    expect(texts().map((t) => t.to)).toEqual(["+13475550199"]);
+    expect(publicPosts()).toHaveLength(2);
+    // Only the text that went out counts toward the breaker's limits.
+    expect(Object.values(state().breaker.texts as Record<string, number>).reduce((n, count) => n + count, 0)).toBe(1);
+  });
+
+  it("at night, still texts a suspension to the rider who asked for quiet hours", async () => {
+    vi.setSystemTime(MIDNIGHT_NY);
+    feedType = "Part Suspended";
+    await pollWith("a");
+    await pollWith("a", "b");
+    expect(texts().map((t) => t.to).sort()).toEqual(["+13475550199", "+17185550100"]);
+  });
+
+  it("during the day, texts both", async () => {
+    await pollWith("a");
+    await pollWith("a", "b");
+    expect(texts().map((t) => t.to).sort()).toEqual(["+13475550199", "+17185550100"]);
+  });
+
+  it("does not send a held-back text in the morning", async () => {
+    vi.setSystemTime(MIDNIGHT_NY);
+    await pollWith("a");
+    await pollWith("a", "b");
+    later(8 * HOUR);
+    await pollWith("a", "b");
+    expect(texts().map((t) => t.to)).toEqual(["+13475550199"]);
   });
 });

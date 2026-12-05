@@ -18,10 +18,22 @@ import {
 import { textworthy } from "./filter.js";
 import { fetchAlerts, type Alert } from "./mta.js";
 import { checkClaude } from "./preflight.js";
-import { rewriteAlert, rewriteOptionsFromEnv } from "./rewrite.js";
+import { shouldSendSms, textSubscribers } from "./quiet-hours.js";
+import { ignoredRewriteSettings, rewriteAlert, rewriteFailureKind, rewriteOptionsFromEnv } from "./rewrite.js";
 import { checkRiderMessage } from "./safety.js";
 import { parseSubscribers, sendSms, smsSegments, twilioConfigFromEnv, wantsAlert } from "./sms.js";
-import { DEFAULT_LIMITS, forget, loadState, planAnnouncements, primed, saveState, without, type State } from "./state.js";
+import {
+  DEFAULT_LIMITS,
+  afterRewriteFailure,
+  clearRewriteFailures,
+  loadState,
+  planAnnouncements,
+  primed,
+  saveState,
+  without,
+  type RewriteFailure,
+  type State,
+} from "./state.js";
 import { adminChatFromEnv, postToTelegram, postTripAlert, telegramConfigFromEnv, telegramPosts } from "./telegram.js";
 
 const args = new Set(process.argv.slice(2));
@@ -163,21 +175,28 @@ async function announce(
   maySend: (texts: number) => Promise<boolean>,
 ): Promise<void> {
   let msg;
+  let failure: RewriteFailure = "output"; // no message and no error: a refusal, max_tokens, or nothing parseable
   try {
     msg = await rewriteAlert(claude, alert, rewriteOpts);
   } catch (err) {
-    // An API error on one alert must not stop the others (or re-text the ones already sent).
+    // A failure on one alert must not stop the others (or re-text the ones already sent).
     console.error(`[rewrite] ${alert.id} failed:`, err);
     msg = null;
+    failure = rewriteFailureKind(err);
     // Turned away by the API with an error status: not billed, so an outage at Anthropic doesn't
     // trip the breaker. Anything else (a lost connection, an answer that didn't parse) may
     // have been billed, and stays counted.
     if (err instanceof Anthropic.APIError && err.status !== undefined) claudeCallNotBilled(b, nowSeconds);
   }
   if (!msg) {
-    forget(next, alert.id); // retry next tick
+    // Tried again later, further apart each time, and not forever (#65): an alert Claude can't
+    // rewrite must not cost a call every minute.
+    const { retry, attempts, retryInSeconds } = afterRewriteFailure(next, alert, failure, nowSeconds);
+    if (retry) console.warn(`[rewrite] ${alert.id}: try ${attempts} failed (${failure}); next try in ${retryInSeconds}s`);
+    else console.warn(`[rewrite] giving up on ${alert.id} after ${attempts} tries (${failure}); it is tried again only if the alert changes`);
     return;
   }
+  clearRewriteFailures(next, alert.id);
   const problems = checkRiderMessage(msg, alert);
   recordSafetyCheck(b, settings, problems.length > 0, nowSeconds);
   if (problems.length) {
@@ -191,8 +210,12 @@ async function announce(
     console.log(`  ${lang}: ${segments} segment(s), ${encoding}`);
   }
 
-  // They only get it if they asked for one of its lines.
-  const recipients = twilio ? subscribers.filter((sub) => wantsAlert(sub, alert.routes)) : [];
+  // They only get it if they asked for one of its lines, or one of its stations (#49).
+  const wanted = twilio ? subscribers.filter((sub) => wantsAlert(sub, alert)) : [];
+  // Quiet hours are opt-in (#19): a rider who asked for them gets no texts at night unless it
+  // is a suspension, and a text held back is not sent in the morning. Telegram is not affected.
+  const recipients = wanted.filter((sub) => shouldSendSms(alert, sub, new Date()));
+  let heldBack = wanted.length - recipients.length;
   if (!(await maySend(recipients.length))) return;
 
   // Each channel is independent: a failure in one never blocks the other.
@@ -206,14 +229,19 @@ async function announce(
     }
   }
   if (twilio) {
-    for (const sub of recipients) {
+    // The clock is checked again before each text: sending is one request at a time, so a
+    // list started at 10:59 PM can still be running after 11. A text held back here was
+    // already counted by the breaker, which errs on the side of counting too many.
+    const late = await textSubscribers(alert, recipients, async (sub) => {
       try {
         await sendSms(twilio, sub.phone, msg[sub.lang]);
       } catch (err) {
         console.error(`[sms] failed to text ${sub.phone.slice(0, -4)}XXXX:`, err);
       }
-    }
+    });
+    heldBack += late.heldBack;
   }
+  if (heldBack) console.log(`[sms] quiet hours: ${alert.id} (${alert.type}) not texted to ${heldBack} subscriber(s) who asked for them`);
 }
 
 /**
@@ -235,6 +263,8 @@ async function tellOperators(b: Breaker, nowSeconds: number): Promise<boolean> {
 }
 
 async function main(): Promise<void> {
+  for (const warning of ignoredRewriteSettings()) console.warn(`[startup] ${warning}`);
+  console.log(`[startup] rewriting with ${rewriteOpts.model}, effort ${rewriteOpts.effort}`);
   if (settings.paused) {
     console.warn(`[startup] ${settings.paused}: watching and logging only. No Claude calls, no Telegram posts, no texts`);
   } else {

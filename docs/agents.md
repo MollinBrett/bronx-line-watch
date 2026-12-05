@@ -15,6 +15,15 @@ instructions, not a technical limit (see "Approve vs. comment" below).
 Agent definitions are version-controlled files synced with the `ant` CLI. Edit a file and
 re-run `ant apply` to update an agent; the IDs live in `claude-lock.json` (commit it).
 
+**Changing an agent takes two edits in one pull request.** The gate pins each agent file, and
+`scripts/schedule-agents.ts`, by content (`PINNED_AGENT_FILES` in `scripts/security-check.mjs`).
+Edit the file, run `npm run security`, and it fails with the new value to put on that file's
+line. That is on purpose: a change to what an agent is told, or to its schedule or budget, can't
+slip through as an ordinary edit. It always shows up as a change to the gate, which the pull
+request has to explain. The commands in `package.json` and the ids in `claude-lock.json` are
+pinned too (`PINNED_PACKAGE_SCRIPTS`, `LOCK_IDS`); `ant apply` changes versions and hashes in the
+lockfile, never ids, so committing it after an apply needs no gate change.
+
 ## One-time setup
 
 ### 1. Protect `main`
@@ -172,7 +181,8 @@ still open the session in the Console and compare what it did with what it says 
 ## Permissions
 - **Shell commands (`bash`) are always allowed.** The sandbox holds no secrets (the GitHub token
   lives in the vault and is added outside the sandbox) and its network only reaches npm, GitHub,
-  and the MTA feed. Under `auto`, the server refused `npm ci`, so the maintainer couldn't run tests.
+  the MTA feed, and two public read-only MTA data sources (the MTA's static schedule files at
+  `rrgtfsfeeds.s3.amazonaws.com` and `data.ny.gov`). Under `auto`, the server refused `npm ci`, so the maintainer couldn't run tests.
 - **GitHub tools are off unless named.** Each agent file switches GitHub's toolset off
   (`default_config: {enabled: false}`) and then switches tools on by name. The code reviewer gets 4:
 listing and reading pull requests, writing a review, and adding a review comment (see
