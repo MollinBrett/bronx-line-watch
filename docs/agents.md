@@ -38,9 +38,14 @@ an agent pushes after you looked reaches `main` as soon as `test` passes, with n
 given access can open a pull request (the repository's `pull_request_creation_policy` is
 `collaborators_only`). People without access can still open issues and comment.
 
-The agents act as `sfsourdoh-ai`, a machine account that belongs to the `sfsourdoh-agents`
+The agents act as `sfsourdoh-ai`, the AI machine account that belongs to the `sfsourdoh-agents`
 organization and has Write on this repository only, so their pull requests show up as opened by it.
-Your own pull requests are still opened by you, and GitHub won't let you approve your own. That is
+Brett's own Claude Code sessions use the same account (signed in with `gh`), so a pull request or
+comment from `sfsourdoh-ai` may come from either: an agent's work is on a `maintainer/` or
+`security/` branch and has a session in the Console. Unlike the agents, those sessions have no tool
+list holding them back: with 0 approvals, they could merge a pull request whose CI is green, and
+what stops them is that they're told not to. Your own pull requests are still opened by you, and
+GitHub won't let you approve your own. That is
 why the ruleset ends up at 0 approvals. What keeps
 an agent from merging is not this ruleset: with 0 approvals the agents' token could merge any pull
 request whose CI is green. It is that the agents have no merge tool (see [Permissions](#permissions)).
